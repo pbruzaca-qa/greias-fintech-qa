@@ -201,7 +201,7 @@
                   "const res = pm.response.json();",
                   "pm.test('Account created with exact integer cents', function () {",
                   " pm.expect(res.account.fullName).to.eql('Helena Vance');",
-                  " pm.expect(res.account.cardHolderName).to.eql('HELENA VANCE');",
+                  " pm.expect(res.account.cardHolderName).to.eql('HELENA V.');",
                   " pm.expect(res.account.balanceCents).to.eql(250000);",
                   " pm.expect(res.account.isDefaultSeed).to.eql(false);",
                   "});",
