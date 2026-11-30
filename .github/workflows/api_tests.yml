@@ -53,6 +53,68 @@ jobs:
             --reporter-json-export reports/newman-results.json \
             --reporter-junit-export reports/newman-junit.xml
 
+      - name: Publish Newman summary to GitHub Actions
+        if: always()
+        run: |
+          node << 'EOF'
+          const fs = require("fs");
+          const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+          const reportPath = "reports/newman-results.json";
+
+          if (!summaryPath) process.exit(0);
+
+          if (!fs.existsSync(reportPath)) {
+            fs.appendFileSync(
+              summaryPath,
+              "## API Suite (Newman)\n\n> Newman report (`reports/newman-results.json`) was not generated. Check the build or server startup logs.\n"
+            );
+            process.exit(0);
+          }
+
+          const data = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+          const stats = data.run?.stats || {};
+          const timings = data.run?.timings || {};
+          const failures = data.run?.failures || [];
+
+          const reqTotal = stats.requests?.total ?? 0;
+          const reqFailed = stats.requests?.failed ?? 0;
+          const assertTotal = stats.assertions?.total ?? 0;
+          const assertFailed = stats.assertions?.failed ?? 0;
+          const assertPassed = assertTotal - assertFailed;
+          const passRate =
+            assertTotal > 0 ? ((assertPassed / assertTotal) * 100).toFixed(1) : "0.0";
+          const durationMs =
+            timings.completed && timings.started ? timings.completed - timings.started : 0;
+          const durationSec = (durationMs / 1000).toFixed(2);
+          const statusBadge = failures.length === 0 ? "PASS" : "FAIL";
+
+          const lines = [
+            `## API Suite (Newman) — ${statusBadge}`,
+            "",
+            "| Metric | Total | Failed | Details |",
+            "| --- | ---: | ---: | --- |",
+            `| Requests | ${reqTotal} | ${reqFailed} | - |`,
+            `| Assertions | ${assertTotal} | ${assertFailed} | ${passRate}% pass rate |`,
+            `| Duration | ${durationSec}s | - | ${data.collection?.info?.name || "Newman Suite"} |`,
+            "",
+          ];
+
+          if (failures.length > 0) {
+            lines.push("### Failures", "");
+            for (const f of failures) {
+              const sourceName = f.source?.name || "Unknown request";
+              const testName = f.error?.test || "Assertion";
+              const msg = f.error?.message || "Failed";
+              lines.push(`- **${sourceName}** (${testName}): \`${msg}\``);
+            }
+            lines.push("");
+          } else {
+            lines.push("All API contract assertions passed.", "");
+          }
+
+          fs.appendFileSync(summaryPath, lines.join("\n"));
+          EOF
+
       - name: Upload API test reports
         if: always()
         uses: actions/upload-artifact@v4

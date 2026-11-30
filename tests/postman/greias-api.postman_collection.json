@@ -164,7 +164,9 @@
                   " pm.response.to.have.status(422);",
                   "});",
                   "const res = pm.response.json();",
-                  "pm.expect(res.error.code).to.eql('VALIDATION_ERROR');"
+                  "pm.test('Returns VALIDATION_ERROR', function () {",
+                  " pm.expect(res.error.code).to.eql('VALIDATION_ERROR');",
+                  "});"
                 ]
               }
             }
@@ -212,6 +214,41 @@
             "body": {
               "mode": "raw",
               "raw": "{\n \"fullName\": \"Deposit Limit User\",\n \"email\": \"limit.deposit@fictional.test\",\n \"documentId\": \"452.918.730-11\",\n \"initialDepositInput\": \"150000.00\",\n \"acceptedTerms\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/accounts",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "accounts"]
+            }
+          }
+        },
+        {
+          "name": "Reject Unaccepted Terms (422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () {",
+                  " pm.response.to.have.status(422);",
+                  "});",
+                  "const res = pm.response.json();",
+                  "pm.test('Returns VALIDATION_ERROR', function () {",
+                  " pm.expect(res.error.code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n \"fullName\": \"Terms Declined User\",\n \"email\": \"terms.declined@fictional.test\",\n \"documentId\": \"452.918.730-11\",\n \"initialDepositInput\": \"500.00\",\n \"acceptedTerms\": false\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/api/accounts",
@@ -531,6 +568,45 @@
                   " pm.expect(res.receipt.amountCents).to.eql(30000);",
                   " pm.expect(res.receipt.feeCents).to.eql(250);",
                   " pm.expect(res.receipt.totalDebitedCents).to.eql(30250);",
+                  " pm.expect(res.snapshot.account.balanceCents).to.eql(1204750);",
+                  "});",
+                  "pm.environment.set('wireTxId', res.receipt.transactionId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "ci-wire-001" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n \"bankCode\": \"260\",\n \"branchCode\": \"0042\",\n \"accountNumber\": \"90421-3\",\n \"beneficiaryName\": \"Orchid Treasury Ltd.\",\n \"beneficiaryDocumentId\": \"987.654.321-10\",\n \"amountInput\": \"300.00\",\n \"memo\": \"CI Wire test\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/transfers/wire",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "transfers", "wire"]
+            }
+          }
+        },
+        {
+          "name": "Wire Transfer - Idempotent Replay (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 on replay', function () {",
+                  " pm.response.to.have.status(200);",
+                  "});",
+                  "const res = pm.response.json();",
+                  "pm.test('Returns same receipt without double debit', function () {",
+                  " pm.expect(res.idempotentReplay).to.eql(true);",
+                  " pm.expect(res.receipt.transactionId).to.eql(pm.environment.get('wireTxId'));",
                   " pm.expect(res.snapshot.account.balanceCents).to.eql(1204750);",
                   "});"
                 ]
