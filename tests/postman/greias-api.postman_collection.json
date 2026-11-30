@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "GREIAS Fintech QA - Automated API Suite",
-    "description": "Automated QA test suite covering all 13 REST endpoints, business rules in integer cents, idempotency, security masking, statement filters, and Chaos Monkey drills.",
+    "description": "Automated QA test suite covering all 13 REST endpoints, business rules in integer cents, edge cases, idempotency, security masking, statement filters, and Chaos Monkey drills.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -144,6 +144,39 @@
             "body": {
               "mode": "raw",
               "raw": "{\n \"fullName\": \"Invalid Tax User\",\n \"email\": \"invalid.tax@fictional.test\",\n \"documentId\": \"111.111.111-11\",\n \"initialDepositInput\": \"500.00\",\n \"acceptedTerms\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/accounts",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "accounts"]
+            }
+          }
+        },
+        {
+          "name": "Reject Negative Initial Deposit (422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () {",
+                  " pm.response.to.have.status(422);",
+                  "});",
+                  "const res = pm.response.json();",
+                  "pm.expect(res.error.code).to.eql('VALIDATION_ERROR');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n \"fullName\": \"Negative Deposit User\",\n \"email\": \"neg.deposit@fictional.test\",\n \"documentId\": \"452.918.730-11\",\n \"initialDepositInput\": \"-50.00\",\n \"acceptedTerms\": true\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/api/accounts",
@@ -299,6 +332,39 @@
               "raw": "{{baseUrl}}/api/reset",
               "host": ["{{baseUrl}}"],
               "path": ["api", "reset"]
+            }
+          }
+        },
+        {
+          "name": "Reject Malformed JSON Body (400 INVALID_JSON)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', function () {",
+                  " pm.response.to.have.status(400);",
+                  "});",
+                  "const res = pm.response.json();",
+                  "pm.expect(res.error.code).to.eql('INVALID_JSON');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{ broken json payload"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/transfers/pix",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "transfers", "pix"]
             }
           }
         },
@@ -624,6 +690,39 @@
           }
         },
         {
+          "name": "Reject Card Limit Above $25,000.00 (422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () {",
+                  " pm.response.to.have.status(422);",
+                  "});",
+                  "const res = pm.response.json();",
+                  "pm.expect(res.error.code).to.eql('VALIDATION_ERROR');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n \"invoiceLimitInput\": \"25000.01\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/card/limit",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "card", "limit"]
+            }
+          }
+        },
+        {
           "name": "Freeze Card (200)",
           "event": [
             {
@@ -727,6 +826,44 @@
           }
         },
         {
+          "name": "Purchase Exceeding Available Invoice Limit - Declined (422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () {",
+                  " pm.response.to.have.status(422);",
+                  "});",
+                  "const res = pm.response.json();",
+                  "pm.test('Declines with INVOICE_LIMIT_EXCEEDED and logs DECLINED entry', function () {",
+                  " pm.expect(res.error.code).to.eql('INVOICE_LIMIT_EXCEEDED');",
+                  " pm.expect(res.error.snapshot.recentEntries[0].status).to.eql('DECLINED');",
+                  " pm.expect(res.error.snapshot.card.currentInvoiceCents).to.eql(124000);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "ci-card-overlimit-001" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n \"merchantName\": \"Overlimit Hardware\",\n \"amountInput\": \"4760.01\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/card/purchase",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "card", "purchase"]
+            }
+          }
+        },
+        {
           "name": "Purchase While Active - Approved (201)",
           "event": [
             {
@@ -790,6 +927,35 @@
             "method": "POST",
             "header": [
               { "key": "Idempotency-Key", "value": "ci-pay-invoice-001" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/card/pay-invoice",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "card", "pay-invoice"]
+            }
+          }
+        },
+        {
+          "name": "Pay Card Invoice When Already $0.00 (422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () {",
+                  " pm.response.to.have.status(422);",
+                  "});",
+                  "const res = pm.response.json();",
+                  "pm.expect(res.error.code).to.eql('NO_INVOICE_DUE');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Idempotency-Key", "value": "ci-pay-invoice-empty-001" }
             ],
             "url": {
               "raw": "{{baseUrl}}/api/card/pay-invoice",
@@ -876,7 +1042,253 @@
       ]
     },
     {
-      "name": "05 - Chaos Monkey Drills",
+      "name": "05 - Financial Edge Cases (Insufficient Funds & Daily Limit)",
+      "item": [
+        {
+          "name": "Open Low-Balance Account ($100.00)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () {",
+                  " pm.response.to.have.status(201);",
+                  "});",
+                  "const res = pm.response.json();",
+                  "pm.expect(res.account.balanceCents).to.eql(10000);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "ci-open-low-001" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n \"fullName\": \"Low Balance QA\",\n \"email\": \"low.balance@fictional.test\",\n \"documentId\": \"728.194.305-22\",\n \"initialDepositInput\": \"100.00\",\n \"acceptedTerms\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/accounts",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "accounts"]
+            }
+          }
+        },
+        {
+          "name": "Pix Transfer - Block Insufficient Funds (422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () {",
+                  " pm.response.to.have.status(422);",
+                  "});",
+                  "const res = pm.response.json();",
+                  "pm.expect(res.error.code).to.eql('INSUFFICIENT_FUNDS');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "ci-pix-insuf-001" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n \"keyType\": \"EMAIL\",\n \"pixKey\": \"kinetic@sandbox.greias.test\",\n \"recipientName\": \"Kinetic Sandbox Merchant\",\n \"amountInput\": \"150.00\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/transfers/pix",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "transfers", "pix"]
+            }
+          }
+        },
+        {
+          "name": "Wire Transfer - Block Insufficient Funds Due to $2.50 Fee (422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () {",
+                  " pm.response.to.have.status(422);",
+                  "});",
+                  "const res = pm.response.json();",
+                  "pm.expect(res.error.code).to.eql('INSUFFICIENT_FUNDS');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "ci-wire-insuf-fee-001" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n \"bankCode\": \"260\",\n \"branchCode\": \"0042\",\n \"accountNumber\": \"90421-3\",\n \"beneficiaryName\": \"Orchid Treasury Ltd.\",\n \"beneficiaryDocumentId\": \"987.654.321-10\",\n \"amountInput\": \"100.00\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/transfers/wire",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "transfers", "wire"]
+            }
+          }
+        },
+        {
+          "name": "Reset to Perseu B. ($12,500.00) for Daily Limit Drill",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  " pm.response.to.have.status(200);",
+                  "});",
+                  "const res = pm.response.json();",
+                  "pm.expect(res.account.balanceCents).to.eql(1250000);",
+                  "pm.expect(res.limits.dailyRemainingCents).to.eql(1000000);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n \"resetChaos\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/reset",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "reset"]
+            }
+          }
+        },
+        {
+          "name": "Pix #1 ($4,800.00) Toward Daily Limit (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () {",
+                  " pm.response.to.have.status(201);",
+                  "});",
+                  "const res = pm.response.json();",
+                  "pm.expect(res.snapshot.limits.dailyUsedCents).to.eql(480000);",
+                  "pm.expect(res.snapshot.limits.dailyRemainingCents).to.eql(520000);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "ci-daily-limit-1" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n \"keyType\": \"EMAIL\",\n \"pixKey\": \"kinetic@sandbox.greias.test\",\n \"recipientName\": \"Kinetic Sandbox Merchant\",\n \"amountInput\": \"4800.00\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/transfers/pix",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "transfers", "pix"]
+            }
+          }
+        },
+        {
+          "name": "Pix #2 ($4,800.00) Toward Daily Limit (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () {",
+                  " pm.response.to.have.status(201);",
+                  "});",
+                  "const res = pm.response.json();",
+                  "pm.expect(res.snapshot.limits.dailyUsedCents).to.eql(960000);",
+                  "pm.expect(res.snapshot.limits.dailyRemainingCents).to.eql(40000);",
+                  "pm.expect(res.snapshot.account.balanceCents).to.eql(290000);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "ci-daily-limit-2" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n \"keyType\": \"EMAIL\",\n \"pixKey\": \"kinetic@sandbox.greias.test\",\n \"recipientName\": \"Kinetic Sandbox Merchant\",\n \"amountInput\": \"4800.00\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/transfers/pix",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "transfers", "pix"]
+            }
+          }
+        },
+        {
+          "name": "Pix #3 ($500.00) - Block $10,000.00 Daily Cumulative Limit (422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () {",
+                  " pm.response.to.have.status(422);",
+                  "});",
+                  "const res = pm.response.json();",
+                  "pm.expect(res.error.code).to.eql('LIMIT_EXCEEDED');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "ci-daily-limit-3" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n \"keyType\": \"EMAIL\",\n \"pixKey\": \"kinetic@sandbox.greias.test\",\n \"recipientName\": \"Kinetic Sandbox Merchant\",\n \"amountInput\": \"500.00\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/transfers/pix",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "transfers", "pix"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 - Chaos Monkey Drills",
       "item": [
         {
           "name": "Enable Chaos HTTP 500 Outage",
