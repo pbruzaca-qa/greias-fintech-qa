@@ -1,28 +1,28 @@
-# BUG-GRE-002 — Falso negativo no estado do Chaos Monkey durante indisponibilidade de `/api/account`
+# BUG-GRE-002 — False Negative on Chaos Monkey Indicator During `/api/account` Outage
 
 - **Status:** `FIXED / VERIFIED`
-- **Severidade:** Média (perda de observabilidade do estado ativo de falha injetada)
-- **Descoberto em:** Teste manual de resiliência ao recarregar `/workspace` com `Force HTTP 500 Outage` ativo
+- **Severity:** Medium (loss of observability for active fault injection)
+- **Discovered in:** Manual resilience testing while reloading `/workspace` with `Force HTTP 500 Outage` enabled
 
-## Ambiente
-- Rota: `/workspace?module=statement`
-- Pré-condição: `Force HTTP 500 Outage` ativado no Chaos Monkey
+## Environment
+- Route: `/workspace?module=statement`
+- Precondition: `Force HTTP 500 Outage` enabled in Chaos Monkey
 
-## Passos para Reproduzir
-1. Abrir o drawer `QA // Chaos Monkey` e ativar `Force HTTP 500 Outage`.
-2. Recarregar a página no navegador (`F5`).
-3. Observar a tela de erro de `/api/account` e olhar para o botão flutuante no canto inferior direito.
+## Steps to Reproduce
+1. Open the `QA // Chaos Monkey` drawer and enable `Force HTTP 500 Outage`.
+2. Reload the page in the browser (`F5`).
+3. Observe the `/api/account` error banner and inspect the Chaos Monkey toggle button in the top `QaUtilityBar`.
 
-## Comportamento Esperado
-Mesmo quando `/api/account` retornar `500`, o botão flutuante deve continuar sinalizando **`QA // Chaos Active`** em âmbar e refletir os switches ligados dentro do drawer.
+## Expected Behavior
+Even when `/api/account` returns `500`, the toggle button must remain amber displaying **`QA // Chaos Active`** and the drawer must reflect active switches so the user can recover.
 
-## Comportamento Observado
-A página mostrava corretamente o erro de carregamento da conta, porém o botão flutuante aparecia cinza como **`QA // Chaos Monkey`** (aparentando estar desativado).
+## Observed Behavior
+The page correctly displayed the account loading error, but the Chaos button reverted to gray **`QA // Chaos Monkey`** (appearing disabled).
 
-## Causa Raiz
-O `ChaosMonkeyDrawer` derivava o estado de `snapshot?.chaos`. Quando o recarregamento falhava em `GET /api/account`, `snapshot` permanecia `null`, fazendo o componente cair no fallback `enabled: false`.
+## Root Cause
+`ChaosMonkeyDrawer` derived its state from `snapshot?.chaos`. When reloading failed on `GET /api/account`, `snapshot` remained `null`, causing the UI to fall back to `enabled: false`.
 
-## Correção Aplicada e Verificação
-- Criado estado independente `chaos` em `src/components/EnvironmentProvider.tsx`, sincronizado via `GET /api/chaos` (endpoint isento das falhas injetadas).
-- Adicionado recarregamento automático de `/api/account` ao desativar `Force HTTP 500`, `504`, `429` ou `Stale Balance`.
-- Re-testado recarregando `/workspace?module=statement` com `HTTP 500` ativo: botão permanece em **`QA // Chaos Active`** e recupera a conta ao restaurar o modo normal.
+## Fix & Verification
+- Added independent `chaos` state in `src/components/EnvironmentProvider.tsx`, synchronized via `GET /api/chaos` (an endpoint exempt from injected HTTP outages).
+- Added automatic `/api/account` refresh when disabling `Force HTTP 500`, `504`, `429`, or `Stale Balance`.
+- Verified manually and covered by automated regression tests in Newman (`tests/postman/greias-api.postman_collection.json`) and Playwright (`tests/e2e/chaos-monkey.spec.ts`).

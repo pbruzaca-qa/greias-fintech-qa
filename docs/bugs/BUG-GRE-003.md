@@ -1,30 +1,30 @@
-# BUG-GRE-003 — Máscara de CVV duplicada ao revelar e ocultar credenciais do cartão
+# BUG-GRE-003 — Duplicated CVV Mask When Revealing and Hiding Card Credentials
 
 - **Status:** `FIXED / VERIFIED`
-- **Severidade:** Média (defeito visual / inconsistência na exibição de dado sensível fictício)
-- **Descoberto em:** Teste funcional manual na aba `02 Smart Card`
+- **Severity:** Medium (visual defect / inconsistent display of sensitive fictional data)
+- **Discovered in:** Manual functional testing in `02 Smart Card Control`
 
-## Ambiente
-- Rota: `/workspace?module=card`
-- Módulo: `02 Smart Card Control` (`GreiasCardVisual`)
+## Environment
+- Route: `/workspace?module=card`
+- Module: `02 Smart Card Control` (`GreiasCardVisual`)
 
-## Passos para Reproduzir
-1. Acessar `/workspace?module=card`.
-2. Observar o campo `CVV` exibido no cartão.
-3. Clicar em **Reveal Credentials**.
-4. Clicar novamente em **Hide Credentials**.
+## Steps to Reproduce
+1. Navigate to `/workspace?module=card`.
+2. Observe the `CVV` slot rendered on the card visual.
+3. Click **Reveal Credentials**.
+4. Click **Hide Credentials**.
 
-## Comportamento Esperado
-- Estado oculto: exibir exatamente 3 marcadores (`CVV •••`).
-- Estado revelado: exibir exatamente os 3 dígitos do CVV (`CVV 842`).
+## Expected Behavior
+- Hidden state: display exactly 3 mask dots (`CVV •••`).
+- Revealed state: display only the 3 CVV digits (`CVV 842`).
 
-## Comportamento Observado
-- Ao revelar credenciais, o cartão exibia os 3 marcadores junto com os 3 dígitos (`••• 842`).
-- Ao clicar para ocultar novamente, o cartão passava a exibir 6 marcadores (`••••••`).
+## Observed Behavior
+- When revealing credentials, the card displayed 3 mask dots alongside the 3 digits (`••• 842`).
+- When hiding credentials again, the card displayed 6 mask dots (`••••••`).
 
-## Causa Raiz
-Duplicação do marcador fixo `•••` adjacente à expressão dinâmica `{revealedCvv ?? "•••"}` no slot de CVV do componente `src/components/GreiasCardVisual.tsx` durante a integração local do Bloco 3.
+## Root Cause
+A static `•••` placeholder remained adjacent to the dynamic `{revealedCvv ?? "•••"}` expression inside the CVV slot of `src/components/GreiasCardVisual.tsx` during local Block 3 integration.
 
-## Correção Aplicada e Verificação
-- Removido o marcador redundante no slot `data-testid="card-cvv-display"`, mantendo apenas `{revealedCvv ?? "•••"}`.
-- Re-testado alternando entre **Reveal Credentials** e **Hide Credentials**: alternância validada corretamente entre `CVV •••` e `CVV 842`.
+## Fix & Verification
+- Removed the redundant static dots inside `data-testid="card-cvv-display"`, leaving only `{revealedCvv ?? "•••"}`.
+- Verified manually and covered by automated regression in Playwright (`tests/e2e/card-control.spec.ts`).
