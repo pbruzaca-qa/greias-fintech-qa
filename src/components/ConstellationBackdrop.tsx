@@ -100,12 +100,12 @@ export function ConstellationBackdrop() {
           />
         ))}
 
-        {/* Upper-right anchor stars behind the hero card / Chaos toggle */}
+        {/* Upper-right anchor stars in the sky above the hero card */}
         <g>
-          <circle cx="1148" cy="136" r="12" fill="url(#greias-backdrop-star-glow)" />
-          <circle cx="1226" cy="154" r="9" fill="url(#greias-backdrop-star-glow)" />
-          <circle cx="1148" cy="136" r="1.85" fill="#F2EFE9" opacity="0.58" />
-          <circle cx="1226" cy="154" r="1.45" fill="#D8D4CC" opacity="0.48" />
+          <circle cx="1135" cy="185" r="15" fill="url(#greias-backdrop-star-glow)" />
+          <circle cx="1215" cy="212" r="12" fill="url(#greias-backdrop-star-glow)" />
+          <circle cx="1135" cy="185" r="2.2" fill="#F2EFE9" opacity="0.68" />
+          <circle cx="1215" cy="212" r="1.75" fill="#D8D4CC" opacity="0.56" />
         </g>
 
         {/* Primary Perseus stars with whisper-thin, broken/fading guide lines */}
