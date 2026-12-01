@@ -1,0 +1,131 @@
+name: E2E Suite (Playwright)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  e2e-tests:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build Next.js app
+        run: npm run build
+
+      - name: Install Playwright Chromium browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E suite
+        run: npm run test:e2e
+
+      - name: Publish Playwright summary to GitHub Actions
+        if: always()
+        run: |
+          node << 'EOF'
+          const fs = require("fs");
+          const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+          const reportPath = "test-results/playwright-results.json";
+
+          if (!summaryPath) process.exit(0);
+
+          if (!fs.existsSync(reportPath)) {
+            fs.appendFileSync(
+              summaryPath,
+              "## E2E Suite (Playwright)\n\n> Playwright JSON report (`test-results/playwright-results.json`) was not generated. Check the build or browser setup logs.\n"
+            );
+            process.exit(0);
+          }
+
+          const stripAnsi = (str) =>
+            String(str || "").replace(/\u001b\[[0-9;]*m/g, "");
+
+          const data = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+          const stats = data.stats || {};
+
+          const passed = stats.expected ?? 0;
+          const failed = stats.unexpected ?? 0;
+          const flaky = stats.flaky ?? 0;
+          const skipped = stats.skipped ?? 0;
+          const total = passed + failed + flaky + skipped;
+          const effectivePassed = passed + flaky;
+          const passRate =
+            total > 0 ? ((effectivePassed / total) * 100).toFixed(1) : "0.0";
+          const durationSec = ((stats.duration ?? 0) / 1000).toFixed(2);
+          const statusBadge = failed === 0 ? "PASS" : "FAIL";
+
+          const failures = [];
+          const walkSuites = (suites, parents = []) => {
+            for (const suite of suites || []) {
+              const nextParents = suite.title ? [...parents, suite.title] : parents;
+              for (const spec of suite.specs || []) {
+                if (!spec.ok) {
+                  const fullTitle = [...nextParents, spec.title].join(" > ");
+                  const lastResult = spec.tests?.[0]?.results?.slice(-1)[0];
+                  const rawMsg =
+                    lastResult?.error?.message ||
+                    lastResult?.errors?.[0]?.message ||
+                    "Test failed";
+                  const firstLine = stripAnsi(rawMsg).split("\n")[0];
+                  failures.push({ title: fullTitle, message: firstLine });
+                }
+              }
+              walkSuites(suite.suites, nextParents);
+            }
+          };
+
+          walkSuites(data.suites);
+
+          const lines = [
+            `## E2E Suite (Playwright) — ${statusBadge}`,
+            "",
+            "| Metric | Count | Details |",
+            "| --- | ---: | --- |",
+            `| Total Tests | ${total} | 1 worker (Chromium) |`,
+            `| Passed | ${passed} | ${passRate}% pass rate |`,
+            `| Flaky | ${flaky} | Passed on retry |`,
+            `| Failed | ${failed} | - |`,
+            `| Skipped | ${skipped} | - |`,
+            `| Duration | ${durationSec}s | Next.js production server |`,
+            "",
+          ];
+
+          if (failures.length > 0) {
+            lines.push("### Failures", "");
+            for (const f of failures) {
+              lines.push(`- **${f.title}**: \`${f.message}\``);
+            }
+            lines.push("");
+          } else {
+            lines.push("All E2E browser assertions passed.", "");
+          }
+
+          fs.appendFileSync(summaryPath, lines.join("\n"));
+          EOF
+
+      - name: Upload Playwright reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-e2e-reports
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
