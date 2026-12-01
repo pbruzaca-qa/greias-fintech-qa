@@ -4,7 +4,7 @@
 
 **Production URL:** [`https://greias-fintech-qa.vercel.app`](https://greias-fintech-qa.vercel.app)
 
-> **Environment Note (Local vs. Vercel):** State is stored in server memory via `globalThis` (`src/lib/store.ts`). When practicing multi-step flows or Chaos Monkey drills, local execution (`npm run dev` / `npm.cmd run dev`) provides a single continuous Node.js process, whereas Vercel Serverless may reset state across cold starts or separate instances.
+> **Environment Note (Local vs. Vercel):** State is stored in server memory via `globalThis` (`src/lib/store.ts`). When practicing multi-step flows or Chaos Monkey drills, local execution (`npm run dev` / `npm run start`, or `npm.cmd` on Windows PowerShell) provides a single continuous Node.js process, whereas Vercel Serverless may reset state across cold starts or separate instances.
 
 ---
 
@@ -35,8 +35,8 @@
 - `GET /api/health` — Service health & Chaos status
 - `GET /api/account` — Active account, masked card summary, limits, recent entries
 - `POST /api/accounts` — Create fictional account (`201`, `422`, `400`)
-- `POST /api/transfers/pix` — Execute Pix transfer (`201`, `422`, `400`)
-- `POST /api/transfers/wire` — Execute Wire transfer with `$2.50` fee (`201`, `422`, `400`)
+- `POST /api/transfers/pix` — Execute Pix transfer (`201`, `200` idempotent replay, `422`, `400`)
+- `POST /api/transfers/wire` — Execute Wire transfer with `$2.50` fee (`201`, `200` idempotent replay, `422`, `400`)
 - `POST /api/card/credentials` — Reveal fictional PAN & CVV (`200`)
 - `PATCH /api/card/status` — Set `ACTIVE` or `FROZEN` (`200`, `422`)
 - `PATCH /api/card/limit` — Update invoice limit `$100–$25,000` (`200`, `422`)
@@ -46,16 +46,16 @@
 - `POST /api/reset` — Deterministic reset to `Perseu B.` seed (`200`)
 - `GET / PUT /api/chaos` — Inspect or configure Chaos Monkey faults (`200`)
 
-> **Postman Quick Start:** Open `QA // Study Hub` from the top bar → `02 BUSINESS RULES` → download the generated **Postman Collection (`.json`)** containing all 13 endpoints pre-structured for API testing.
+> **Postman Quick Start:** Open `QA // Study Hub` from the top utility bar → `02 BUSINESS RULES` → download the generated **Postman Collection (`.json`)**, or run the automated CI suite in [`tests/postman/greias-api.postman_collection.json`](./tests/postman/greias-api.postman_collection.json).
 
 ---
 
-## 4. QA Utility Bar & Study Hub (`QA // Study Hub`)
+## 4. Header & QA Utility Bar (`SiteHeader` & `QaUtilityBar`)
 
 Accessible across all routes (`/`, `/open-account`, `/workspace`, and `404`):
 
 - **`QA // Study Hub`**: Opens the 7-module study & specification drawer (`01 ABOUT & HOW TO USE`, `02 BUSINESS RULES`, `03 STUDY TRACKS` saved in `localStorage` under `greias-lab-study-tracks-v1`, `04 QA GUIDE`, `05 QA BOARD`, `06 DESIGN SPECS`, `07 LAB COMMS`).
-- **`QA // Chaos`**: Opens the Chaos Monkey fault-injection panel (`Latency`, `HTTP 500`, `HTTP 504`, `HTTP 429`, `Bypass Client Validation`, `Stale Balance UI Desync`, `Disable Idempotency`).
+- **`QA // Chaos Monkey`** *(changes to **`QA // Chaos Active`** when enabled)*: Opens the Chaos Monkey fault-injection panel (`Latency`, `HTTP 500`, `HTTP 504`, `HTTP 429`, `Bypass Client Validation`, `Stale Balance UI Desync`, `Disable Idempotency`).
 - **`Reset environment`**: Deterministically restores the `Perseu B.` seed account and ledger state.
 
 ---
@@ -78,3 +78,13 @@ Accessible across all routes (`/`, `/open-account`, `/workspace`, and `404`):
 14. **Custom 404 & Navigation Resilience**: Visit an unknown path (e.g., `/non-existent-route`), verify the editorial `404` page (`"This route does not exist."`), `Return to Home →`, `Open Workspace`, and `SiteFooter` (`GitHub` link with `rel="noopener noreferrer"`).
 15. **Study Hub & Postman Collection Workflow**: Download the `.json` collection from `02 BUSINESS RULES`, import into Postman, exercise the 13 routes, and verify `03 STUDY TRACKS` progress persists in `localStorage` across reloads.
 16. **SEO, Open Graph & Performance Baseline**: Verify `/sitemap.xml`, `/robots.txt` (disallowing `/api/`), `/opengraph-image` (`1200×630` PNG), and compare Network/Lighthouse runs against the production baseline (`19` requests, `281 kB` transferred, Performance `100`, Accessibility `95`, Best Practices `100`).
+
+---
+
+## 6. Automated Regression & Performance Suites
+
+| Layer | Location | Execution Command | CI Workflow |
+| --- | --- | --- | --- |
+| **API Contracts (Newman)** | `tests/postman/` | `npx --yes newman@6 run tests/postman/greias-api.postman_collection.json -e tests/postman/greias-local.postman_environment.json` | `.github/workflows/api_tests.yml` |
+| **E2E Browser (Playwright)** | `tests/e2e/` (`7` specs, `20` tests) | `npm run test:e2e` | `.github/workflows/e2e_tests.yml` |
+| **Performance / Load (k6)** | `tests/k6/` (`smoke.js`, `load.js`) | `npm run test:k6:smoke` / `npm run test:k6` | `.github/workflows/k6_tests.yml` |

@@ -1,18 +1,18 @@
-# Registro de Triagem e Defeitos — GRÉIAS Fintech QA
+# Bug Triage & Defect Log — GRÉIAS Fintech QA
 
-> Este log aplica a disciplina de triagem do estudo: **injeções controladas do Chaos Monkey** (`HTTP 500`, `504`, `429`, `Bypass Client Validation`, `Stale Balance`, `Disable Idempotency`) **não** são abertas como defeitos acidentais — são cenários simulados sob demanda.
-> Apenas comportamentos inesperados fora da especificação entram como defeitos reais.
+> This log applies strict QA triage separation: **controlled Chaos Monkey fault injections** (`HTTP 500`, `504`, `429`, `Bypass Client Validation`, `Stale Balance`, `Disable Idempotency`) are **never** logged as accidental product defects — they are on-demand training simulations.
+> Only unexpected behaviors outside specification are recorded below as real defects.
 
-## Defeitos Reais Registrados
+## Real Defects Recorded
 
-| ID | Título | Severidade | Módulo | Evidência / Sintoma | Status | Relatório |
-| --- | --- | --- | --- | --- | --- | --- |
-| `BUG-GRE-001` | Crash de DOM (`NotFoundError: removeChild`) ao alternar Pix ↔ Wire com tradução do navegador ativa | Alta | Instant Transfers / React UI | Troca de `<form>` sem `key` + nós de texto soltos após mutação `<font>` do Google Translate | `FIXED / VERIFIED` | [`BUG-GRE-001.md`](./BUG-GRE-001.md) |
-| `BUG-GRE-002` | Falso negativo no indicador do Chaos Monkey quando `/api/account` falha no carregamento | Média | EnvironmentProvider / Chaos Drawer | Ao recarregar `/workspace` com HTTP 500 ativo, `snapshot` ficava `null` e o botão exibia Chaos como desligado | `FIXED / VERIFIED` | [`BUG-GRE-002.md`](./BUG-GRE-002.md) |
-| `BUG-GRE-003` | Máscara de CVV duplicada no cartão ao revelar (`••• 842`) e ocultar (`••••••`) credenciais | Média | Smart Card / GreiasCardVisual | Marcador `•••` residual duplicado antes de `{revealedCvv ?? "•••"}` no slot de CVV | `FIXED / VERIFIED` | [`BUG-GRE-003.md`](./BUG-GRE-003.md) |
+| ID | Title | Severity | Module | Symptom / Root Cause | Status | Report | Automated Guard |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `BUG-GRE-001` | DOM crash (`NotFoundError: removeChild`) when toggling Pix ↔ Wire with browser translation active | High | Instant Transfers / React UI | Unkeyed `<form>` swap + bare text nodes mutated by Chrome Translate `<font>` wrappers | `FIXED / VERIFIED` | [`BUG-GRE-001.md`](./BUG-GRE-001.md) | Manual exploratory regression |
+| `BUG-GRE-002` | False negative on Chaos Monkey indicator when `/api/account` fails on load | Medium | `EnvironmentProvider` / Chaos Drawer | Reloading `/workspace` during HTTP 500 left `snapshot` as `null`, resetting indicator to inactive | `FIXED / VERIFIED` | [`BUG-GRE-002.md`](./BUG-GRE-002.md) | Newman (`tests/postman/`) & Playwright (`tests/e2e/chaos-monkey.spec.ts`) |
+| `BUG-GRE-003` | Duplicated CVV mask on card visual when revealing (`••• 842`) and hiding (`••••••`) credentials | Medium | Smart Card / `GreiasCardVisual` | Residual static `•••` placed adjacent to `{revealedCvv ?? "•••"}` | `FIXED / VERIFIED` | [`BUG-GRE-003.md`](./BUG-GRE-003.md) | Playwright (`tests/e2e/card-control.spec.ts`) |
 
-## Diferenciação: Injeções Controladas (Não são defeitos do produto)
+## Distinction: Controlled Fault Injections (Not Product Defects)
 
-* **`CHAOS-500` / `CHAOS-504` / `CHAOS-429`:** retornos HTTP provocados intencionalmente pelo middleware `applyChaosMiddleware` para validar tratamento de erro e atomicidade de saldo.
-* **`CHAOS-STALE-BALANCE`:** congelamento visual intencional do saldo no cabeçalho para treino de comparação UI vs. resposta real de API.
-* **`CHAOS-RACE-CONDITION`:** desligamento intencional da `Idempotency-Key` para reproduzir cenário de débito duplicado sob concorrência.
+- **`CHAOS-500` / `CHAOS-504` / `CHAOS-429`:** Intentional HTTP errors injected by `applyChaosMiddleware` to test client error handling and balance atomicity.
+- **`CHAOS-STALE-BALANCE`:** Intentional header balance freeze to practice UI-vs-API discrepancy reporting.
+- **`CHAOS-RACE-CONDITION`:** Intentional `Idempotency-Key` bypass to reproduce duplicate-debit concurrency failures under latency.

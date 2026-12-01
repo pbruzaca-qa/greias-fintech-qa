@@ -1,29 +1,29 @@
-# BUG-GRE-001 — `NotFoundError: removeChild` ao alternar Pix e Wire com tradução do navegador ativa
+# BUG-GRE-001 — `NotFoundError: removeChild` When Toggling Pix and Wire with Browser Translation Active
 
 - **Status:** `FIXED / VERIFIED`
-- **Severidade:** Alta (quebra a tela com erro não tratado em tempo de execução)
-- **Descoberto em:** Teste exploratório manual com tradução de página do Google Chrome ativa
+- **Severity:** High (unhandled runtime crash breaking the view)
+- **Discovered in:** Manual exploratory testing with Google Chrome page translation enabled
 
-## Ambiente
-- Navegador: Google Chrome (Windows) com tradução da página (EN → PT-BR) ativada manualmente
-- Rota: `/workspace?module=transfers`
+## Environment
+- Browser: Google Chrome (Windows) with manual page translation (EN → PT-BR) active
+- Route: `/workspace?module=transfers`
 
-## Passos para Reproduzir
-1. Acessar `/workspace?module=transfers`.
-2. Ativar a tradução da página no Google Chrome (Inglês → Português).
-3. Alternar entre **Pix Transfer** e **Wire Transfer** (`transferência bancária`).
+## Steps to Reproduce
+1. Navigate to `/workspace?module=transfers`.
+2. Enable Google Chrome page translation (English → Portuguese).
+3. Switch back and forth between **Pix Transfer** and **Wire Transfer**.
 
-## Comportamento Esperado
-A interface deve alternar entre os formulários de Pix e Wire normalmente, sem lançar exceções de DOM.
+## Expected Behavior
+The UI should switch cleanly between the Pix and Wire forms without throwing DOM exceptions.
 
-## Comportamento Observado
-O aplicativo quebrava de forma intermitente exibindo overlay de erro não tratado:
+## Observed Behavior
+The application crashed intermittently with an unhandled error overlay:
 `NotFoundError: Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node.`
 
-## Causa Raiz
-O tradutor do Chrome envolve nós de texto diretamente com tags `<font>`, alterando a árvore do DOM fora do controle do React. Como os formulários de Pix e Wire usavam a mesma tag `<form>` na mesma posição sem atributo `key` distinto — além de trechos com nós de texto condicionais sem um `<span>` encapsulador — o React tentava remover nós de texto antigos que já haviam sido movidos pelo tradutor.
+## Root Cause
+Chrome Translate wraps bare text nodes in `<font>` elements, mutating the DOM tree outside React's control. Because the Pix and Wire forms shared the same `<form>` position without distinct `key` attributes — and contained conditional text nodes without wrapping `<span>` elements — React attempted to remove text nodes that Chrome had already reparented.
 
-## Correção Aplicada e Verificação
-- Adicionadas `key` explícitas (`receipt-view`, `pix-form`, `wire-form`) e encapsulamento de textos dinâmicos em `<span>` em `src/components/InstantTransfersPanel.tsx` e `src/components/ChaosMonkeyDrawer.tsx`.
-- Optou-se intencionalmente por **não** bloquear a tradução com `translate="no"` no `<html>`, preservando a possibilidade de testar resiliência de tradução em QA.
-- Re-testado com tradução ligada e desligada alternando Pix ↔ Wire: erro eliminado.
+## Fix & Verification
+- Added explicit `key` attributes (`receipt-view`, `pix-form`, `wire-form`) and wrapped dynamic text segments in `<span>` inside `src/components/InstantTransfersPanel.tsx` and `src/components/ChaosMonkeyDrawer.tsx`.
+- Intentionally avoided disabling translation via `translate="no"` on `<html>` so QA translation resilience testing remains possible.
+- Re-tested toggling Pix ↔ Wire with translation enabled and disabled: crash eliminated.

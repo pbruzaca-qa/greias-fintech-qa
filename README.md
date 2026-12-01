@@ -1,12 +1,16 @@
 # GRÉIAS — Simulated Digital Bank for Fintech QA
 
+[![API Suite (Newman)](https://github.com/pbruzaca-qa/greias-fintech-qa/actions/workflows/api_tests.yml/badge.svg)](https://github.com/pbruzaca-qa/greias-fintech-qa/actions/workflows/api_tests.yml)
+[![E2E Suite (Playwright)](https://github.com/pbruzaca-qa/greias-fintech-qa/actions/workflows/e2e_tests.yml/badge.svg)](https://github.com/pbruzaca-qa/greias-fintech-qa/actions/workflows/e2e_tests.yml)
+[![Performance Suite (K6)](https://github.com/pbruzaca-qa/greias-fintech-qa/actions/workflows/k6_tests.yml/badge.svg)](https://github.com/pbruzaca-qa/greias-fintech-qa/actions/workflows/k6_tests.yml)
+
 > Educational QA environment. All accounts, credentials, balances, and transactions are 100% fictional.
 
-A full-stack simulated digital bank built with **Next.js 14 (App Router)**, **React 18**, **TypeScript (strict)**, **Tailwind CSS**, and **REST API Route Handlers** for manual, exploratory, API, and E2E QA practice.
+A full-stack simulated digital bank built with **Next.js 14 (App Router)**, **React 18**, **TypeScript (strict)**, **Tailwind CSS**, and **REST API Route Handlers** for manual, exploratory, API contract, E2E browser, and performance/load QA engineering practice.
 
 **Live Environment (Vercel):** [`https://greias-fintech-qa.vercel.app`](https://greias-fintech-qa.vercel.app)
 
-> **Important Runtime Note (Local vs. Vercel):** Account, card, ledger, and Chaos Monkey state lives in server memory via a `globalThis` singleton (`src/lib/store.ts`) with integer-cents financial math. Locally (`npm run dev`), state persists across requests in the running Node.js process until reset or restart. On Vercel Serverless, state is ephemeral across cold starts or separate serverless instances.
+> **Important Runtime Note (Local vs. Vercel):** Account, card, ledger, and Chaos Monkey state lives in server memory via a `globalThis` singleton (`src/lib/store.ts`) with integer-cents financial math. Locally (`npm run dev` or `npm run start`), state persists across requests in the running Node.js process until reset or restart. On Vercel Serverless, state is ephemeral across cold starts or separate serverless instances.
 
 ---
 
@@ -26,11 +30,23 @@ A full-stack simulated digital bank built with **Next.js 14 (App Router)**, **Re
 - **03 Live Statement (`GET /api/statement`)**: Server-side filtering (`type`, `status`, `q`), accessible Transaction Inspector modal with raw JSON payload (`Esc` closes and restores focus), and CSV/JSON export.
 
 ### QA Practice Tooling & Platform Polish
-- **Persistent QA Utility Bar (`QaUtilityBar`)**: Top bar available across all routes with quick access to `QA // Study Hub`, `QA // Chaos`, and deterministic `Reset environment` (`POST /api/reset`).
+- **Persistent Header & QA Utility Bar (`SiteHeader` + `QaUtilityBar`)**: Top controls available across all routes with `Reset environment` (`POST /api/reset`), `QA // Study Hub`, and `QA // Chaos Monkey` (switching dynamically to `QA // Chaos Active` when faults are enabled).
 - **QA Study Hub (`StudyHubDrawer`)**: 7 built-in modules (`01 ABOUT & HOW TO USE`, `02 BUSINESS RULES` with one-click **Postman Collection `.json`** export covering all 13 API routes, `03 STUDY TRACKS` 13-item progress checklist persisted in `localStorage` under `"greias-lab-study-tracks-v1"`, `04 QA GUIDE`, `05 QA BOARD`, `06 DESIGN SPECS`, and `07 LAB COMMS` reacting dynamically when Chaos Monkey is active).
 - **Chaos Monkey (`GET / PUT /api/chaos`, `ChaosMonkeyDrawer`)**: Master switch, artificial latency (`0` / `+1500 ms` / `+3500 ms`), forced `HTTP 500`, forced `HTTP 504`, forced `HTTP 429` (`Retry-After: 5`), `Bypass Client Validation`, `Disable Idempotency` (race-condition simulation), and intentional `Stale Balance UI Desync` bug-hunting mode.
-- **Visual Identity & Editorial Details**: Fixed pure-SVG Perseus constellation backdrop (`ConstellationBackdrop`) and matching card constellation (`GreiasCardVisual`), custom `404` page (`src/app/not-found.tsx`) with `data-testid` hooks, and minimalist `SiteFooter`.
-- **Technical SEO & Social Previews**: `src/app/sitemap.ts`, `src/app/robots.ts` (blocking `/api/`), and `src/app/opengraph-image.tsx` (`1200×630` PNG using `export const runtime = "edge"` to work around the Next.js `14.2.18` Windows `ImageResponse` font-path issue).
+- **Visual Identity, Fonts & Editorial Details**: Self-hosted `.woff2` typography via `next/font/local` (`src/app/fonts/`) for deterministic offline/CI builds, pure-SVG Perseus constellation backdrop (`ConstellationBackdrop`) and matching card constellation (`GreiasCardVisual`), custom `404` page (`src/app/not-found.tsx`) with `data-testid` hooks, and minimalist `SiteFooter`.
+- **Technical SEO & Social Previews**: `src/app/sitemap.ts`, `src/app/robots.ts` (blocking `/api/`), and `src/app/opengraph-image.tsx` (`1200×630` PNG using `export const runtime = "edge"`).
+
+---
+
+## Automated Test Suites & CI/CD Quality Gates
+
+All pull requests targeting `main` are protected by **Branch Protection Rules** requiring up-to-date branches and **4 mandatory status checks** (`Vercel`, `api-tests`, `e2e-tests`, and `k6-tests`). Each GitHub Actions workflow publishes a structured Markdown **Execution Summary** (`$GITHUB_STEP_SUMMARY`) and retains test artifacts.
+
+| Suite | Tooling | Scope & Coverage | Workflow & Artifact |
+| --- | --- | --- | --- |
+| **API Contract & Chaos** | Newman (`newman@6`) + Postman | All 13 REST endpoints (`tests/postman/greias-api.postman_collection.json`), integer-cents validation, Pix/Wire idempotent replays, PAN/CVV masking, limits, Chaos Monkey (`500`, `504`, `429` with `Retry-After: 5`), and `BUG-GRE-002` regression | [`.github/workflows/api_tests.yml`](./.github/workflows/api_tests.yml) (`newman-api-reports`) |
+| **Browser E2E & Accessibility** | Playwright (`@playwright/test`, Chromium) | **7 spec files / 20 tests** (`tests/e2e/`), `workers: 1` for deterministic `globalThis` state isolation: Landing & Reset, Onboarding/KYC, Pix & Wire Transfers, Card Control & `BUG-GRE-003`, Live Statement Filters/Inspector/Exports, Study Hub `Esc`/focus, Chaos Monkey (`BUG-GRE-002`, `422` bypass, `Stale Balance`) | [`.github/workflows/e2e_tests.yml`](./.github/workflows/e2e_tests.yml) (`playwright-e2e-reports`) |
+| **Performance & Load** | Grafana k6 | `tests/k6/smoke.js` (2-VU sanity) and `tests/k6/load.js` (3 concurrent/sequential scenarios: 10-VU `read_heavy_baseline`, 5-VU `pix_write_concurrency` with `$0.01` writes + `Idempotency-Key` `200` replay verification, and 20-VU `post_write_burst` stressing `O(n)` ledger scans), enforcing `0%` HTTP error rate and `p95`/`p99` SLA thresholds | [`.github/workflows/k6_tests.yml`](./.github/workflows/k6_tests.yml) (`k6-performance-reports`) |
 
 ---
 
@@ -44,22 +60,53 @@ A full-stack simulated digital bank built with **Next.js 14 (App Router)**, **Re
 
 ## Running Locally
 
+> On Windows PowerShell, use `npm.cmd` and `npx.cmd` (e.g., `npm.cmd run typecheck`, `npm.cmd run test:e2e`).
+
+### 1. Build & Start Application
+
 ```bash
 npm install
 npm run typecheck
 npm run build
-npm run dev
+npm run dev # Development mode on http://localhost:3000
+# or
+npm run start # Production server on http://localhost:3000 (recommended for K6 / Newman)
 ```
 
-*(On Windows PowerShell, use `npm.cmd` — e.g., `npm.cmd run typecheck`, `npm.cmd run build`, `npm.cmd run dev`.)*
+### 2. Run API Contract Suite (Newman)
 
-Open `http://localhost:3000`.
+With the production server running (`npm run start`):
+
+```bash
+npx --yes newman@6 run tests/postman/greias-api.postman_collection.json \
+  -e tests/postman/greias-local.postman_environment.json
+```
+
+### 3. Run Browser E2E Suite (Playwright)
+
+```bash
+npx playwright install chromium
+npm run test:e2e
+# Optional interactive modes:
+npm run test:e2e:headed
+npm run test:e2e:ui
+npm run test:e2e:report
+```
+
+### 4. Run Performance & Load Suite (Grafana k6)
+
+Requires [Grafana k6](https://k6.io/docs/get-started/installation/) installed locally (`winget install GrafanaLabs.k6` on Windows) and the production server running (`npm run start`):
+
+```bash
+npm run test:k6:smoke # 2-VU smoke sanity check (10s)
+npm run test:k6 # Full 3-scenario load suite + reports/k6-summary.json
+```
 
 ---
 
 ## QA Documentation & Artifacts
 
-- [`QA_PLAYBOOK.md`](./QA_PLAYBOOK.md) — Seed credentials, REST API surface, Study Hub / Postman workflow, and curated test scenarios (EN)
-- [`docs/TEST_CATALOG.md`](./docs/TEST_CATALOG.md) — Formal traceable test case catalog covering core banking, Chaos Monkey, and platform UX/SEO checks (PT-BR)
-- [`docs/bugs/bugs-log.md`](./docs/bugs/bugs-log.md) — Triage log separating real defects (`BUG-GRE-001` to `BUG-GRE-003`) from controlled Chaos Monkey fault injections (PT-BR)
-- [`docs/STUDY_LOG.md`](./docs/STUDY_LOG.md) — Incremental study journal, engineering trade-offs, and verified milestones (PT-BR)
+- [`QA_PLAYBOOK.md`](./QA_PLAYBOOK.md) — Seed credentials, REST API surface, Study Hub / Postman workflow, curated scenarios, and automated suites overview (EN)
+- [`docs/TEST_CATALOG.md`](./docs/TEST_CATALOG.md) — Formal traceable test case catalog (`GRE-001` to `GRE-022`) covering core banking, Chaos Monkey, bug regressions, and platform UX/SEO checks (EN)
+- [`docs/bugs/bugs-log.md`](./docs/bugs/bugs-log.md) — Triage log separating real defects (`BUG-GRE-001` to `BUG-GRE-003`) from controlled Chaos Monkey fault injections (EN)
+- [`docs/STUDY_LOG.md`](./docs/STUDY_LOG.md) — Incremental engineering and QA study journal with verified milestones and architectural trade-offs (EN)
