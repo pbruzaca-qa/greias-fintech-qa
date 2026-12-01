@@ -57,7 +57,7 @@ Incremental record of architectural decisions, exploratory bug hunting, and QA a
 - Upgraded both `api_tests.yml` and `e2e_tests.yml` `$GITHUB_STEP_SUMMARY` reports to a restrained 100% Markdown editorial layout featuring top-level KPIs, Unicode health bars, real step-outcome pipeline stages (`steps.<id>.outcome`), per-area/group breakdowns, failure diagnostics, and direct artifact links.
 
 ### CI/CD Pipeline 3 — Grafana k6 Performance & Load Suite (PR #4)
-- Designed `tests/k6/smoke.js` (2-VU / 10s sanity) and `tests/k6/load.js` (3-scenario load test peaking at 32 VUs: `read_heavy_baseline`, `pix_write_concurrency` using `$0.01` writes + periodic `Idempotency-Key` `200` replay checks to avoid false daily-limit exhaustion, and `post_write_burst` 20-VU spike stressing `O(n)` in-memory ledger scans after Pix writes).
+- Designed `tests/k6/smoke.js` (2-VU / 10s sanity) and `tests/k6/load.js` (3-scenario load test peaking at 20 active VUs with a 32-VU allocated pool: `read_heavy_baseline`, `pix_write_concurrency` using `$0.01` writes + periodic `Idempotency-Key` `200` replay checks to avoid false daily-limit exhaustion, and `post_write_burst` 20-VU spike stressing `O(n)` in-memory ledger scans after Pix writes).
 - Exported structured metrics via `--summary-export=reports/k6-summary.json` with explicit `summaryTrendStats` including `p(99)`.
 - Delivered `.github/workflows/k6_tests.yml` (`k6-tests`) using `grafana/setup-k6-action@v1`, per-endpoint latency breakdown in `$GITHUB_STEP_SUMMARY`, and `k6-performance-reports` artifacts, then added `k6-tests` as a required check in `main` Branch Protection.
 
