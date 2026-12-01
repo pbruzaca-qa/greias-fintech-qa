@@ -23,12 +23,12 @@ export function SiteHeader() {
           </span>
         </Link>
 
-        <div
+        <p
           data-testid="educational-notice"
-          className="order-3 w-full border border-graphite-700 bg-obsidian-900/90 px-3 py-1.5 text-center font-serif text-xs text-stone lg:order-2 lg:w-auto lg:px-5"
+          className="order-3 w-full px-1 py-0.5 text-center font-serif text-xs text-stone lg:order-2 lg:w-auto lg:px-2"
         >
           Educational environment. All operations are fictional.
-        </div>
+        </p>
 
         <div className="order-2 flex items-center gap-2.5 lg:order-3">
           <button
