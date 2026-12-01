@@ -22,40 +22,111 @@ jobs:
           cache: "npm"
 
       - name: Install dependencies
+        id: install
         run: npm ci
 
       - name: Typecheck
+        id: typecheck
         run: npm run typecheck
 
       - name: Build Next.js app
+        id: build
         run: npm run build
 
       - name: Install Playwright Chromium browser
+        id: browser
         run: npx playwright install --with-deps chromium
 
       - name: Run Playwright E2E suite
+        id: e2e
         run: npm run test:e2e
 
       - name: Publish Playwright summary to GitHub Actions
         if: always()
+        env:
+          STEP_INSTALL: ${{ steps.install.outcome }}
+          STEP_TYPECHECK: ${{ steps.typecheck.outcome }}
+          STEP_BUILD: ${{ steps.build.outcome }}
+          STEP_BROWSER: ${{ steps.browser.outcome }}
+          STEP_E2E: ${{ steps.e2e.outcome }}
         run: |
           node << 'EOF'
           const fs = require("fs");
+          const path = require("path");
+
           const summaryPath = process.env.GITHUB_STEP_SUMMARY;
           const reportPath = "test-results/playwright-results.json";
-
           if (!summaryPath) process.exit(0);
-
-          if (!fs.existsSync(reportPath)) {
-            fs.appendFileSync(
-              summaryPath,
-              "## E2E Suite (Playwright)\n\n> Playwright JSON report (`test-results/playwright-results.json`) was not generated. Check the build or browser setup logs.\n"
-            );
-            process.exit(0);
-          }
 
           const stripAnsi = (str) =>
             String(str || "").replace(/\u001b\[[0-9;]*m/g, "");
+
+          const escapeCell = (value) =>
+            String(value ?? "")
+              .replace(/\|/g, "\\|")
+              .replace(/\r?\n/g, " ")
+              .trim();
+
+          const formatOutcome = (outcome) => {
+            if (outcome === "success") return "`PASS`";
+            if (outcome === "failure") return "`FAIL`";
+            return "`SKIP`";
+          };
+
+          const formatDuration = (ms) => {
+            const totalSec = Math.max(0, ms) / 1000;
+            if (totalSec < 60) return `${totalSec.toFixed(1)}s`;
+            const mins = Math.floor(totalSec / 60);
+            const secs = Math.round(totalSec % 60);
+            return `${mins}m ${String(secs).padStart(2, "0")}s`;
+          };
+
+          const buildBar = (passed, flaky, failed, total, width = 20) => {
+            if (total === 0) return `[${"░".repeat(width)}]`;
+            const passBlocks = Math.round((passed / total) * width);
+            const flakyBlocks = flaky > 0 ? Math.max(1, Math.round((flaky / total) * width)) : 0;
+            const adjustedPass = Math.min(passBlocks, width - flakyBlocks);
+            const rest = Math.max(0, width - adjustedPass - flakyBlocks);
+            return `[${"█".repeat(adjustedPass)}${"▒".repeat(flakyBlocks)}${"░".repeat(rest)}]`;
+          };
+
+          const runUrl =
+            process.env.GITHUB_SERVER_URL &&
+            process.env.GITHUB_REPOSITORY &&
+            process.env.GITHUB_RUN_ID
+              ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
+              : null;
+
+          const stageRows = [
+            `| Install Dependencies | ${formatOutcome(process.env.STEP_INSTALL)} | \`npm ci\` |`,
+            `| Typecheck | ${formatOutcome(process.env.STEP_TYPECHECK)} | \`tsc --noEmit\` |`,
+            `| Production Build | ${formatOutcome(process.env.STEP_BUILD)} | \`next build\` |`,
+            `| Browser Setup | ${formatOutcome(process.env.STEP_BROWSER)} | \`Chromium\` |`,
+            `| Playwright E2E Suite | ${formatOutcome(process.env.STEP_E2E)} | \`1 worker · next start\` |`,
+          ];
+
+          if (!fs.existsSync(reportPath)) {
+            const fallbackLines = [
+              "## E2E CI — Execution Summary · 🔴 `FAIL`",
+              "",
+              "> Playwright JSON report (`test-results/playwright-results.json`) was not generated. Review the failed stage below.",
+              "",
+              "### Pipeline Stages",
+              "",
+              "| Stage | Result | Scope |",
+              "| --- | :---: | --- |",
+              ...stageRows,
+              "",
+              "### Evidence & Artifacts",
+              "",
+              runUrl
+                ? `- **Artifact:** \`playwright-e2e-reports\` — [Open workflow run](${runUrl})`
+                : "- **Artifact:** `playwright-e2e-reports`",
+              "",
+            ];
+            fs.appendFileSync(summaryPath, fallbackLines.join("\n"));
+            process.exit(0);
+          }
 
           const data = JSON.parse(fs.readFileSync(reportPath, "utf8"));
           const stats = data.stats || {};
@@ -68,14 +139,64 @@ jobs:
           const effectivePassed = passed + flaky;
           const passRate =
             total > 0 ? ((effectivePassed / total) * 100).toFixed(1) : "0.0";
-          const durationSec = ((stats.duration ?? 0) / 1000).toFixed(2);
-          const statusBadge = failed === 0 ? "PASS" : "FAIL";
+          const durationMs = stats.duration ?? 0;
 
+          const AREA_LABELS = {
+            "smoke.spec.ts": "Smoke & Navigation",
+            "open-account.spec.ts": "Account Opening",
+            "transfers.spec.ts": "Transfers",
+            "card-control.spec.ts": "Card Control",
+            "statement.spec.ts": "Live Statement",
+            "study-hub.spec.ts": "Study Hub",
+            "chaos-monkey.spec.ts": "Chaos Monkey",
+          };
+
+          const areaMap = new Map();
           const failures = [];
-          const walkSuites = (suites, parents = []) => {
+
+          const ensureArea = (fileKey) => {
+            if (!areaMap.has(fileKey)) {
+              areaMap.set(fileKey, {
+                area: AREA_LABELS[fileKey] || fileKey,
+                spec: fileKey,
+                total: 0,
+                passed: 0,
+                flaky: 0,
+                failed: 0,
+                skipped: 0,
+                durationMs: 0,
+              });
+            }
+            return areaMap.get(fileKey);
+          };
+
+          const walkSuites = (suites, parents = [], currentFile = null) => {
             for (const suite of suites || []) {
+              const fileKey = suite.file
+                ? path.basename(suite.file)
+                : currentFile ||
+                  (suite.title && suite.title.endsWith(".spec.ts")
+                    ? path.basename(suite.title)
+                    : null);
               const nextParents = suite.title ? [...parents, suite.title] : parents;
+
               for (const spec of suite.specs || []) {
+                const areaKey = fileKey || "other.spec.ts";
+                const bucket = ensureArea(areaKey);
+
+                for (const t of spec.tests || []) {
+                  bucket.total += 1;
+                  const status = t.status;
+                  if (status === "expected") bucket.passed += 1;
+                  else if (status === "flaky") bucket.flaky += 1;
+                  else if (status === "unexpected") bucket.failed += 1;
+                  else if (status === "skipped") bucket.skipped += 1;
+
+                  for (const res of t.results || []) {
+                    bucket.durationMs += res.duration ?? 0;
+                  }
+                }
+
                 if (!spec.ok) {
                   const fullTitle = [...nextParents, spec.title].join(" > ");
                   const lastResult = spec.tests?.[0]?.results?.slice(-1)[0];
@@ -87,35 +208,94 @@ jobs:
                   failures.push({ title: fullTitle, message: firstLine });
                 }
               }
-              walkSuites(suite.suites, nextParents);
+
+              walkSuites(suite.suites, nextParents, fileKey);
             }
           };
 
           walkSuites(data.suites);
 
+          const isCleanPass =
+            failed === 0 && flaky === 0 && process.env.STEP_E2E === "success";
+          const isFlakyPass =
+            failed === 0 && flaky > 0 && process.env.STEP_E2E === "success";
+          const headerBadge = isCleanPass
+            ? "🟢 `PASSED`"
+            : isFlakyPass
+              ? "🟡 `PASSED (FLAKY)`"
+              : "🔴 `FAILED`";
+
+          const bar = buildBar(passed, flaky, failed, total);
+
           const lines = [
-            `## E2E Suite (Playwright) — ${statusBadge}`,
+            `## E2E CI — Execution Summary · ${headerBadge}`,
             "",
-            "| Metric | Count | Details |",
-            "| --- | ---: | --- |",
-            `| Total Tests | ${total} | 1 worker (Chromium) |`,
-            `| Passed | ${passed} | ${passRate}% pass rate |`,
-            `| Flaky | ${flaky} | Passed on retry |`,
-            `| Failed | ${failed} | - |`,
-            `| Skipped | ${skipped} | - |`,
-            `| Duration | ${durationSec}s | Next.js production server |`,
+            "**Browser:** `Chromium` · **Concurrency:** `1 Worker` · **Target:** `Next.js Production Server`",
             "",
+            "| Total Tests | Passed | Flaky | Failed | Skipped | Pass Rate | Duration |",
+            "| :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+            `| **${total}** | **${passed}** | **${flaky}** | **${failed}** | **${skipped}** | **${passRate}%** | **${formatDuration(durationMs)}** |`,
+            "",
+            "### Execution Health",
+            "",
+            `\`${bar}\` **${passRate}%** — ${passed} passed · ${flaky} flaky · ${failed} failed · ${skipped} skipped`,
+            "",
+            "### Coverage by Functional Area",
+            "",
+            "| Area | Spec File | Tests | Duration | Result |",
+            "| --- | --- | ---: | ---: | :---: |",
           ];
 
+          for (const bucket of areaMap.values()) {
+            const areaResult =
+              bucket.failed > 0
+                ? "`FAIL`"
+                : bucket.flaky > 0
+                  ? "`FLAKY`"
+                  : "`PASS`";
+            lines.push(
+              `| ${escapeCell(bucket.area)} | \`${escapeCell(bucket.spec)}\` | ${bucket.total} | ${formatDuration(bucket.durationMs)} | ${areaResult} |`
+            );
+          }
+
+          lines.push(
+            "",
+            "### Pipeline Stages",
+            "",
+            "| Stage | Result | Scope |",
+            "| --- | :---: | --- |",
+            ...stageRows,
+            ""
+          );
+
           if (failures.length > 0) {
-            lines.push("### Failures", "");
+            lines.push(
+              "### Failures & Diagnostics",
+              "",
+              "| Test | Error Summary |",
+              "| --- | --- |"
+            );
             for (const f of failures) {
-              lines.push(`- **${f.title}**: \`${f.message}\``);
+              lines.push(
+                `| ${escapeCell(f.title)} | \`${escapeCell(f.message).slice(0, 180)}\` |`
+              );
             }
             lines.push("");
           } else {
-            lines.push("All E2E browser assertions passed.", "");
+            lines.push(
+              "> All E2E browser journeys, accessibility checks, and bug regressions passed.",
+              ""
+            );
           }
+
+          lines.push(
+            "### Evidence & Artifacts",
+            "",
+            runUrl
+              ? `- **Artifact:** \`playwright-e2e-reports\` (\`playwright-report/\`, \`test-results/\` with traces/screenshots/video on failure, 14d retention) — [Open workflow run](${runUrl})`
+              : "- **Artifact:** `playwright-e2e-reports` (`playwright-report/`, `test-results/`, 14d retention)",
+            ""
+          );
 
           fs.appendFileSync(summaryPath, lines.join("\n"));
           EOF

@@ -22,17 +22,22 @@ jobs:
           cache: "npm"
 
       - name: Install dependencies
+        id: install
         run: npm ci
 
       - name: Typecheck
+        id: typecheck
         run: npm run typecheck
 
       - name: Build Next.js app
+        id: build
         run: npm run build
 
       - name: Start server and run Newman API suite
+        id: newman
         run: |
           mkdir -p reports
+          rm -f /tmp/greias-health-ok
           npx next start -p 3000 > reports/next-server.log 2>&1 &
           SERVER_PID=$!
           trap "kill $SERVER_PID 2>/dev/null || true" EXIT
@@ -40,6 +45,7 @@ jobs:
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:3000/api/health > /dev/null; then
               echo "Server ready"
+              touch /tmp/greias-health-ok
               break
             fi
             sleep 1
@@ -55,19 +61,89 @@ jobs:
 
       - name: Publish Newman summary to GitHub Actions
         if: always()
+        env:
+          STEP_INSTALL: ${{ steps.install.outcome }}
+          STEP_TYPECHECK: ${{ steps.typecheck.outcome }}
+          STEP_BUILD: ${{ steps.build.outcome }}
+          STEP_NEWMAN: ${{ steps.newman.outcome }}
         run: |
           node << 'EOF'
           const fs = require("fs");
+
           const summaryPath = process.env.GITHUB_STEP_SUMMARY;
           const reportPath = "reports/newman-results.json";
-
           if (!summaryPath) process.exit(0);
 
+          const escapeCell = (value) =>
+            String(value ?? "")
+              .replace(/\|/g, "\\|")
+              .replace(/\r?\n/g, " ")
+              .trim();
+
+          const formatOutcome = (outcome) => {
+            if (outcome === "success") return "`PASS`";
+            if (outcome === "failure") return "`FAIL`";
+            return "`SKIP`";
+          };
+
+          const formatDuration = (ms) => {
+            const totalSec = Math.max(0, ms) / 1000;
+            if (totalSec < 60) return `${totalSec.toFixed(1)}s`;
+            const mins = Math.floor(totalSec / 60);
+            const secs = Math.round(totalSec % 60);
+            return `${mins}m ${String(secs).padStart(2, "0")}s`;
+          };
+
+          const buildBar = (passed, failed, width = 20) => {
+            const total = passed + failed;
+            if (total === 0) return `[${"░".repeat(width)}]`;
+            const filled = Math.round((passed / total) * width);
+            return `[${"█".repeat(filled)}${"░".repeat(Math.max(0, width - filled))}]`;
+          };
+
+          const healthReady = fs.existsSync("/tmp/greias-health-ok");
+          const healthStage =
+            process.env.STEP_BUILD !== "success"
+              ? "`SKIP`"
+              : healthReady
+                ? "`PASS`"
+                : "`FAIL`";
+
+          const runUrl =
+            process.env.GITHUB_SERVER_URL &&
+            process.env.GITHUB_REPOSITORY &&
+            process.env.GITHUB_RUN_ID
+              ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
+              : null;
+
+          const stageRows = [
+            `| Install Dependencies | ${formatOutcome(process.env.STEP_INSTALL)} | \`npm ci\` |`,
+            `| Typecheck | ${formatOutcome(process.env.STEP_TYPECHECK)} | \`tsc --noEmit\` |`,
+            `| Production Build | ${formatOutcome(process.env.STEP_BUILD)} | \`next build\` |`,
+            `| Server Health Check | ${healthStage} | \`GET /api/health\` |`,
+            `| Newman Test Suite | ${formatOutcome(process.env.STEP_NEWMAN)} | \`newman@6\` |`,
+          ];
+
           if (!fs.existsSync(reportPath)) {
-            fs.appendFileSync(
-              summaryPath,
-              "## API Suite (Newman)\n\n> Newman report (`reports/newman-results.json`) was not generated. Check the build or server startup logs.\n"
-            );
+            const fallbackLines = [
+              "## API CI — Execution Summary · 🔴 `FAIL`",
+              "",
+              "> Newman report (`reports/newman-results.json`) was not generated. Review the failed stage below.",
+              "",
+              "### Pipeline Stages",
+              "",
+              "| Stage | Result | Scope |",
+              "| --- | :---: | --- |",
+              ...stageRows,
+              "",
+              "### Evidence & Artifacts",
+              "",
+              runUrl
+                ? `- **Artifact:** \`newman-api-reports\` (\`reports/next-server.log\`) — [Open workflow run](${runUrl})`
+                : "- **Artifact:** `newman-api-reports` (`reports/next-server.log`)",
+              "",
+            ];
+            fs.appendFileSync(summaryPath, fallbackLines.join("\n"));
             process.exit(0);
           }
 
@@ -75,42 +151,127 @@ jobs:
           const stats = data.run?.stats || {};
           const timings = data.run?.timings || {};
           const failures = data.run?.failures || [];
+          const executions = data.run?.executions || [];
 
           const reqTotal = stats.requests?.total ?? 0;
           const reqFailed = stats.requests?.failed ?? 0;
           const assertTotal = stats.assertions?.total ?? 0;
           const assertFailed = stats.assertions?.failed ?? 0;
-          const assertPassed = assertTotal - assertFailed;
+          const assertPassed = Math.max(0, assertTotal - assertFailed);
           const passRate =
             assertTotal > 0 ? ((assertPassed / assertTotal) * 100).toFixed(1) : "0.0";
           const durationMs =
             timings.completed && timings.started ? timings.completed - timings.started : 0;
-          const durationSec = (durationMs / 1000).toFixed(2);
-          const statusBadge = failures.length === 0 ? "PASS" : "FAIL";
+
+          const pipelineHealthy =
+            failures.length === 0 &&
+            reqFailed === 0 &&
+            process.env.STEP_NEWMAN === "success";
+          const headerBadge = pipelineHealthy ? "🟢 `PASSED`" : "🔴 `FAILED`";
+          const bar = buildBar(assertPassed, assertFailed);
+
+          const itemFolderMap = new Map();
+          const indexCollection = (items, folderName = "General") => {
+            for (const item of items || []) {
+              if (Array.isArray(item.item)) {
+                indexCollection(item.item, item.name || folderName);
+              } else {
+                if (item.id) itemFolderMap.set(item.id, folderName);
+                if (item.name) itemFolderMap.set(`name:${item.name}`, folderName);
+              }
+            }
+          };
+          indexCollection(data.collection?.item);
+
+          const folderStats = new Map();
+          for (const exec of executions) {
+            const itemId = exec.item?.id;
+            const itemName = exec.item?.name || "Unnamed Request";
+            const folder =
+              (itemId && itemFolderMap.get(itemId)) ||
+              itemFolderMap.get(`name:${itemName}`) ||
+              "General";
+
+            if (!folderStats.has(folder)) {
+              folderStats.set(folder, { requests: 0, passed: 0, total: 0, failed: 0 });
+            }
+            const bucket = folderStats.get(folder);
+            bucket.requests += 1;
+
+            const assertions = exec.assertions || [];
+            bucket.total += assertions.length;
+            const failedAssertions = assertions.filter((a) => Boolean(a.error)).length;
+            bucket.failed += failedAssertions;
+            bucket.passed += assertions.length - failedAssertions;
+            if (exec.requestError) bucket.failed += 1;
+          }
 
           const lines = [
-            `## API Suite (Newman) — ${statusBadge}`,
+            `## API CI — Execution Summary · ${headerBadge}`,
             "",
-            "| Metric | Total | Failed | Details |",
-            "| --- | ---: | ---: | --- |",
-            `| Requests | ${reqTotal} | ${reqFailed} | - |`,
-            `| Assertions | ${assertTotal} | ${assertFailed} | ${passRate}% pass rate |`,
-            `| Duration | ${durationSec}s | - | ${data.collection?.info?.name || "Newman Suite"} |`,
+            `**Suite:** \`${escapeCell(data.collection?.info?.name || "GRÉIAS Fintech QA API")}\` · **Scope:** \`13 REST Routes\` · **Runner:** \`Newman 6\``,
+            "",
+            "| Requests | Assertions Passed | Failures | Duration |",
+            "| :---: | :---: | :---: | :---: |",
+            `| **${reqTotal}** (${reqFailed} failed) | **${passRate}%** (${assertPassed}/${assertTotal}) | **${failures.length}** | **${formatDuration(durationMs)}** |`,
+            "",
+            "### Execution Health",
+            "",
+            `\`${bar}\` **${passRate}%** — ${assertPassed}/${assertTotal} assertions passed (${assertFailed} failed)`,
+            "",
+            "### Pipeline Stages",
+            "",
+            "| Stage | Result | Scope |",
+            "| --- | :---: | --- |",
+            ...stageRows,
             "",
           ];
 
+          if (folderStats.size > 0) {
+            lines.push(
+              "### Coverage by API Group",
+              "",
+              "| Group | Requests | Assertions | Result |",
+              "| --- | ---: | ---: | :---: |"
+            );
+            for (const [folder, bucket] of folderStats.entries()) {
+              const resultTag = bucket.failed === 0 ? "`PASS`" : "`FAIL`";
+              lines.push(
+                `| ${escapeCell(folder)} | ${bucket.requests} | ${bucket.passed}/${bucket.total} | ${resultTag} |`
+              );
+            }
+            lines.push("");
+          }
+
           if (failures.length > 0) {
-            lines.push("### Failures", "");
+            lines.push(
+              "### Failures & Diagnostics",
+              "",
+              "| Request | Assertion | Error Summary |",
+              "| --- | --- | --- |"
+            );
             for (const f of failures) {
-              const sourceName = f.source?.name || "Unknown request";
-              const testName = f.error?.test || "Assertion";
-              const msg = f.error?.message || "Failed";
-              lines.push(`- **${sourceName}** (${testName}): \`${msg}\``);
+              const sourceName = escapeCell(f.source?.name || "Unknown request");
+              const testName = escapeCell(f.error?.test || "Assertion");
+              const msg = escapeCell(f.error?.message || "Failed").slice(0, 180);
+              lines.push(`| ${sourceName} | ${testName} | \`${msg}\` |`);
             }
             lines.push("");
           } else {
-            lines.push("All API contract assertions passed.", "");
+            lines.push(
+              "> All API contract, validation, idempotency, and Chaos Monkey assertions passed.",
+              ""
+            );
           }
+
+          lines.push(
+            "### Evidence & Artifacts",
+            "",
+            runUrl
+              ? `- **Artifact:** \`newman-api-reports\` (\`newman-results.json\`, \`newman-junit.xml\`, \`next-server.log\`) — [Open workflow run](${runUrl})`
+              : "- **Artifact:** `newman-api-reports` (`newman-results.json`, `newman-junit.xml`, `next-server.log`)",
+            ""
+          );
 
           fs.appendFileSync(summaryPath, lines.join("\n"));
           EOF
