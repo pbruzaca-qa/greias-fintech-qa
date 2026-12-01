@@ -47,19 +47,26 @@ const BACKGROUND_STARS: Array<{
   { cx: 924, cy: 818, r: 0.85, fill: "#A6A29A", opacity: 0.3 },
   { cx: 964, cy: 114, r: 0.95, fill: "#D8D4CC", opacity: 0.36 },
   { cx: 978, cy: 428, r: 0.85, fill: "#A6A29A", opacity: 0.32 },
+  { cx: 1008, cy: 186, r: 0.75, fill: "#8E8B85", opacity: 0.3 },
   { cx: 1014, cy: 604, r: 0.95, fill: "#D8D4CC", opacity: 0.36 },
+  { cx: 1042, cy: 96, r: 0.85, fill: "#A6A29A", opacity: 0.34 },
   { cx: 1068, cy: 242, r: 0.8, fill: "#8E8B85", opacity: 0.3 },
   { cx: 1094, cy: 488, r: 0.95, fill: "#D8D4CC", opacity: 0.34 },
-  { cx: 1118, cy: 148, r: 1.0, fill: "#D8D4CC", opacity: 0.38 },
   { cx: 1142, cy: 738, r: 0.85, fill: "#A6A29A", opacity: 0.32 },
+  { cx: 1164, cy: 84, r: 0.8, fill: "#8E8B85", opacity: 0.32 },
   { cx: 1178, cy: 344, r: 0.9, fill: "#A6A29A", opacity: 0.34 },
+  { cx: 1186, cy: 274, r: 0.85, fill: "#A6A29A", opacity: 0.32 },
   { cx: 1218, cy: 644, r: 0.95, fill: "#D8D4CC", opacity: 0.36 },
   { cx: 1246, cy: 218, r: 0.8, fill: "#8E8B85", opacity: 0.3 },
   { cx: 1276, cy: 118, r: 1.05, fill: "#D8D4CC", opacity: 0.4 },
   { cx: 1298, cy: 468, r: 0.9, fill: "#A6A29A", opacity: 0.34 },
+  { cx: 1318, cy: 88, r: 0.85, fill: "#A6A29A", opacity: 0.36 },
   { cx: 1328, cy: 314, r: 0.85, fill: "#A6A29A", opacity: 0.32 },
+  { cx: 1368, cy: 176, r: 1.0, fill: "#D8D4CC", opacity: 0.4 },
   { cx: 1372, cy: 598, r: 1.0, fill: "#D8D4CC", opacity: 0.36 },
   { cx: 1392, cy: 738, r: 0.85, fill: "#A6A29A", opacity: 0.32 },
+  { cx: 1396, cy: 256, r: 0.9, fill: "#A6A29A", opacity: 0.34 },
+  { cx: 1404, cy: 108, r: 0.8, fill: "#8E8B85", opacity: 0.34 },
 ];
 
 export function ConstellationBackdrop() {
@@ -92,6 +99,14 @@ export function ConstellationBackdrop() {
             opacity={star.opacity}
           />
         ))}
+
+        {/* Upper-right anchor stars behind the hero card / Chaos toggle */}
+        <g>
+          <circle cx="1148" cy="136" r="12" fill="url(#greias-backdrop-star-glow)" />
+          <circle cx="1226" cy="154" r="9" fill="url(#greias-backdrop-star-glow)" />
+          <circle cx="1148" cy="136" r="1.85" fill="#F2EFE9" opacity="0.58" />
+          <circle cx="1226" cy="154" r="1.45" fill="#D8D4CC" opacity="0.48" />
+        </g>
 
         {/* Primary Perseus stars with whisper-thin, broken/fading guide lines */}
         <g>

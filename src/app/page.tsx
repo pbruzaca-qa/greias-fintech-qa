@@ -85,17 +85,10 @@ export default function LandingPage() {
 
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute right-0 top-0 hidden h-full flex-col items-end justify-between text-right font-mono text-[9px] leading-relaxed tracking-[0.26em] text-ash/80 uppercase xl:flex"
+              className="pointer-events-none absolute right-0 top-0 hidden h-full flex-col items-end justify-end gap-4 text-right font-mono text-[9px] leading-relaxed tracking-[0.26em] text-ash/80 uppercase xl:flex"
             >
-              <div className="flex flex-col items-end gap-3">
-                <span className="h-8 w-px bg-graphite-700" />
-                <p className="max-w-[96px]">
-                  A SAFER FINANCIAL TOMORROW IS A MORE CURIOUS ONE.
-                </p>
-                <span className="h-16 w-px bg-graphite-700" />
-              </div>
-
-              <p className="max-w-[80px] text-ash/70">
+              <span className="h-16 w-px bg-graphite-700" />
+              <p className="max-w-[90px] text-ash/75">
                 BUILT FOR A BETTER PRACTICE WORLD.
               </p>
             </div>
