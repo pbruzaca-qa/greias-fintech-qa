@@ -136,9 +136,8 @@ jobs:
           const flaky = stats.flaky ?? 0;
           const skipped = stats.skipped ?? 0;
           const total = passed + failed + flaky + skipped;
-          const effectivePassed = passed + flaky;
           const passRate =
-            total > 0 ? ((effectivePassed / total) * 100).toFixed(1) : "0.0";
+            total > 0 ? ((passed / total) * 100).toFixed(1) : "0.0";
           const durationMs = stats.duration ?? 0;
 
           const AREA_LABELS = {
@@ -232,7 +231,7 @@ jobs:
             "",
             "**Browser:** `Chromium` · **Concurrency:** `1 Worker` · **Target:** `Next.js Production Server`",
             "",
-            "| Total Tests | Passed | Flaky | Failed | Skipped | Pass Rate | Duration |",
+            "| Total Tests | Passed | Flaky | Failed | Skipped | Strict Pass Rate | Duration |",
             "| :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
             `| **${total}** | **${passed}** | **${flaky}** | **${failed}** | **${skipped}** | **${passRate}%** | **${formatDuration(durationMs)}** |`,
             "",

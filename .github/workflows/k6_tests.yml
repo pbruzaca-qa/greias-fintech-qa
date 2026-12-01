@@ -176,7 +176,8 @@ jobs:
 
           const errRatePct = ((metrics.http_req_failed?.value ?? 0) * 100).toFixed(2);
           const reqFailedCount = metrics.http_req_failed?.passes ?? 0;
-          const peakVus = metrics.vus_max?.max ?? metrics.vus_max?.value ?? 0;
+          const peakActiveVus = metrics.vus?.max ?? metrics.vus?.value ?? 0;
+          const allocatedVus = metrics.vus_max?.max ?? metrics.vus_max?.value ?? 0;
           const dataReceivedMb = ((metrics.data_received?.count ?? 0) / (1024 * 1024)).toFixed(1);
 
           const globalDur = metrics.http_req_duration || {};
@@ -227,7 +228,7 @@ jobs:
           const lines = [
             `## Performance CI (K6) — Execution Summary · ${headerBadge}`,
             "",
-            `**Suite:** \`tests/k6/load.js\` · **Peak VUs:** \`${peakVus}\` · **Scenarios:** \`3 (Read / Pix Write / Burst)\` · **Transferred:** \`${dataReceivedMb} MB\``,
+            `**Suite:** \`tests/k6/load.js\` · **Peak Active VUs:** \`${peakActiveVus}\` (\`${allocatedVus}\` allocated pool) · **Scenarios:** \`3 (Read / Pix Write / Burst)\` · **Transferred:** \`${dataReceivedMb} MB\``,
             "",
             "| Total Requests | Throughput | Checks Passed | Error Rate | p95 Latency | p99 Latency | Duration |",
             "| :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
