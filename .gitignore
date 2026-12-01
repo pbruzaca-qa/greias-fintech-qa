@@ -10,6 +10,7 @@
 
 # Testing & coverage
 /coverage
+/reports/
 /playwright-report/
 /test-results/
 /blob-report/
