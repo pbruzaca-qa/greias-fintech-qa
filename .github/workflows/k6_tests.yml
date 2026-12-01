@@ -1,0 +1,318 @@
+name: Performance Suite (K6)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  k6-tests:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies
+        id: install
+        run: npm ci
+
+      - name: Typecheck
+        id: typecheck
+        run: npm run typecheck
+
+      - name: Build Next.js app
+        id: build
+        run: npm run build
+
+      - name: Setup Grafana k6
+        id: k6_setup
+        uses: grafana/setup-k6-action@v1
+
+      - name: Start server and run K6 load suite
+        id: k6_run
+        run: |
+          mkdir -p reports
+          rm -f /tmp/greias-k6-health-ok
+          npx next start -p 3000 > reports/next-server.log 2>&1 &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/api/health > /dev/null; then
+              echo "Server ready"
+              touch /tmp/greias-k6-health-ok
+              break
+            fi
+            sleep 1
+          done
+
+          curl -fsS http://127.0.0.1:3000/api/health
+
+          START_TS=$(date +%s)
+          set +e
+          npm run test:k6
+          K6_EXIT=$?
+          set -e
+          END_TS=$(date +%s)
+          echo "K6_ELAPSED_SEC=$((END_TS - START_TS))" >> "$GITHUB_ENV"
+          exit $K6_EXIT
+
+      - name: Publish K6 summary to GitHub Actions
+        if: always()
+        env:
+          STEP_INSTALL: ${{ steps.install.outcome }}
+          STEP_TYPECHECK: ${{ steps.typecheck.outcome }}
+          STEP_BUILD: ${{ steps.build.outcome }}
+          STEP_K6_SETUP: ${{ steps.k6_setup.outcome }}
+          STEP_K6_RUN: ${{ steps.k6_run.outcome }}
+        run: |
+          node << 'EOF'
+          const fs = require("fs");
+
+          const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+          const reportPath = "reports/k6-summary.json";
+          if (!summaryPath) process.exit(0);
+
+          const escapeCell = (value) =>
+            String(value ?? "")
+              .replace(/\|/g, "\\|")
+              .replace(/\r?\n/g, " ")
+              .trim();
+
+          const formatOutcome = (outcome) => {
+            if (outcome === "success") return "`PASS`";
+            if (outcome === "failure") return "`FAIL`";
+            return "`SKIP`";
+          };
+
+          const formatMs = (ms) => {
+            if (typeof ms !== "number" || Number.isNaN(ms)) return "—";
+            return `${ms.toFixed(1)}ms`;
+          };
+
+          const formatDurationSec = (secRaw) => {
+            const sec = Number(secRaw);
+            if (!Number.isFinite(sec) || sec <= 0) return "—";
+            if (sec < 60) return `${sec.toFixed(0)}s`;
+            const mins = Math.floor(sec / 60);
+            const rem = Math.round(sec % 60);
+            return `${mins}m ${String(rem).padStart(2, "0")}s`;
+          };
+
+          const buildBar = (passed, failed, width = 20) => {
+            const total = passed + failed;
+            if (total === 0) return `[${"░".repeat(width)}]`;
+            const filled = Math.round((passed / total) * width);
+            return `[${"█".repeat(filled)}${"░".repeat(Math.max(0, width - filled))}]`;
+          };
+
+          const healthReady = fs.existsSync("/tmp/greias-k6-health-ok");
+          const healthStage =
+            process.env.STEP_BUILD !== "success" ||
+            process.env.STEP_K6_SETUP !== "success"
+              ? "`SKIP`"
+              : healthReady
+                ? "`PASS`"
+                : "`FAIL`";
+
+          const runUrl =
+            process.env.GITHUB_SERVER_URL &&
+            process.env.GITHUB_REPOSITORY &&
+            process.env.GITHUB_RUN_ID
+              ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
+              : null;
+
+          const stageRows = [
+            `| Install Dependencies | ${formatOutcome(process.env.STEP_INSTALL)} | \`npm ci\` |`,
+            `| Typecheck | ${formatOutcome(process.env.STEP_TYPECHECK)} | \`tsc --noEmit\` |`,
+            `| Production Build | ${formatOutcome(process.env.STEP_BUILD)} | \`next build\` |`,
+            `| K6 Setup | ${formatOutcome(process.env.STEP_K6_SETUP)} | \`grafana/setup-k6-action\` |`,
+            `| Server Health Check | ${healthStage} | \`GET /api/health\` |`,
+            `| K6 Load Suite | ${formatOutcome(process.env.STEP_K6_RUN)} | \`tests/k6/load.js\` |`,
+          ];
+
+          if (!fs.existsSync(reportPath)) {
+            const fallbackLines = [
+              "## Performance CI (K6) — Execution Summary · 🔴 `FAIL`",
+              "",
+              "> K6 summary report (`reports/k6-summary.json`) was not generated. Review the failed stage below.",
+              "",
+              "### Pipeline Stages",
+              "",
+              "| Stage | Result | Scope |",
+              "| --- | :---: | --- |",
+              ...stageRows,
+              "",
+              "### Evidence & Artifacts",
+              "",
+              runUrl
+                ? `- **Artifact:** \`k6-performance-reports\` (\`reports/next-server.log\`) — [Open workflow run](${runUrl})`
+                : "- **Artifact:** `k6-performance-reports` (`reports/next-server.log`)",
+              "",
+            ];
+            fs.appendFileSync(summaryPath, fallbackLines.join("\n"));
+            process.exit(0);
+          }
+
+          const data = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+          const metrics = data.metrics || {};
+
+          const totalReqs = metrics.http_reqs?.count ?? 0;
+          const rps = metrics.http_reqs?.rate ?? 0;
+          const checksPassed = metrics.checks?.passes ?? 0;
+          const checksFailed = metrics.checks?.fails ?? 0;
+          const checksTotal = checksPassed + checksFailed;
+          const checksRate =
+            checksTotal > 0 ? ((checksPassed / checksTotal) * 100).toFixed(1) : "0.0";
+
+          const errRatePct = ((metrics.http_req_failed?.value ?? 0) * 100).toFixed(2);
+          const reqFailedCount = metrics.http_req_failed?.passes ?? 0;
+          const peakVus = metrics.vus_max?.max ?? metrics.vus_max?.value ?? 0;
+          const dataReceivedMb = ((metrics.data_received?.count ?? 0) / (1024 * 1024)).toFixed(1);
+
+          const globalDur = metrics.http_req_duration || {};
+          const thresholdFailures = [];
+          for (const [metricName, metricObj] of Object.entries(metrics)) {
+            const tMap = metricObj?.thresholds || {};
+            for (const [expr, failed] of Object.entries(tMap)) {
+              if (failed === true) {
+                thresholdFailures.push({ metric: metricName, expr });
+              }
+            }
+          }
+
+          const failedChecks = [];
+          const walkChecks = (group) => {
+            if (!group) return;
+            for (const c of Object.values(group.checks || {})) {
+              if ((c.fails ?? 0) > 0) {
+                failedChecks.push({
+                  path: c.path || c.name,
+                  passes: c.passes ?? 0,
+                  fails: c.fails ?? 0,
+                });
+              }
+            }
+            for (const sub of Object.values(group.groups || {})) {
+              walkChecks(sub);
+            }
+          };
+          walkChecks(data.root_group);
+
+          const isCleanPass =
+            thresholdFailures.length === 0 &&
+            checksFailed === 0 &&
+            process.env.STEP_K6_RUN === "success";
+          const headerBadge = isCleanPass ? "🟢 `PASSED`" : "🔴 `FAILED`";
+          const bar = buildBar(checksPassed, checksFailed);
+
+          const endpointRowsConfig = [
+            { key: "http_req_duration", label: "All Requests (Global)" },
+            { key: "http_req_duration{endpoint:health}", label: "GET /api/health" },
+            { key: "http_req_duration{endpoint:account}", label: "GET /api/account" },
+            { key: "http_req_duration{endpoint:statement}", label: "GET /api/statement" },
+            { key: "http_req_duration{endpoint:pix_transfer}", label: "POST /api/transfers/pix (201)" },
+            { key: "http_req_duration{endpoint:pix_replay}", label: "POST /api/transfers/pix (Replay 200)" },
+          ];
+
+          const lines = [
+            `## Performance CI (K6) — Execution Summary · ${headerBadge}`,
+            "",
+            `**Suite:** \`tests/k6/load.js\` · **Peak VUs:** \`${peakVus}\` · **Scenarios:** \`3 (Read / Pix Write / Burst)\` · **Transferred:** \`${dataReceivedMb} MB\``,
+            "",
+            "| Total Requests | Throughput | Checks Passed | Error Rate | p95 Latency | p99 Latency | Duration |",
+            "| :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+            `| **${totalReqs}** | **${rps.toFixed(1)} req/s** | **${checksRate}%** (${checksPassed}/${checksTotal}) | **${errRatePct}%** (${reqFailedCount}) | **${formatMs(globalDur["p(95)"])}** | **${formatMs(globalDur["p(99)"])}** | **${formatDurationSec(process.env.K6_ELAPSED_SEC)}** |`,
+            "",
+            "### Execution Health",
+            "",
+            `\`${bar}\` **${checksRate}%** — ${checksPassed}/${checksTotal} checks passed · ${thresholdFailures.length} threshold breaches`,
+            "",
+            "### Latency Breakdown by Endpoint",
+            "",
+            "| Endpoint | Avg | Med | p95 | p99 | Max | Thresholds |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | :---: |",
+          ];
+
+          for (const row of endpointRowsConfig) {
+            const m = metrics[row.key];
+            if (!m) continue;
+            const tValues = Object.values(m.thresholds || {});
+            const tStatus =
+              tValues.length === 0
+                ? "`N/A`"
+                : tValues.some((v) => v === true)
+                  ? "`FAIL`"
+                  : "`PASS`";
+            lines.push(
+              `| ${escapeCell(row.label)} | ${formatMs(m.avg)} | ${formatMs(m.med)} | ${formatMs(m["p(95)"])} | ${formatMs(m["p(99)"])} | ${formatMs(m.max)} | ${tStatus} |`
+            );
+          }
+
+          lines.push(
+            "",
+            "### Pipeline Stages",
+            "",
+            "| Stage | Result | Scope |",
+            "| --- | :---: | --- |",
+            ...stageRows,
+            ""
+          );
+
+          if (thresholdFailures.length > 0 || failedChecks.length > 0) {
+            lines.push("### Threshold & Check Failures", "");
+            if (thresholdFailures.length > 0) {
+              lines.push(
+                "| Metric | Failed Threshold |",
+                "| --- | --- |"
+              );
+              for (const tf of thresholdFailures) {
+                lines.push(`| \`${escapeCell(tf.metric)}\` | \`${escapeCell(tf.expr)}\` |`);
+              }
+              lines.push("");
+            }
+            if (failedChecks.length > 0) {
+              lines.push(
+                "| Check | Passes | Fails |",
+                "| --- | ---: | ---: |"
+              );
+              for (const fc of failedChecks) {
+                lines.push(`| ${escapeCell(fc.path)} | ${fc.passes} | ${fc.fails} |`);
+              }
+              lines.push("");
+            }
+          } else {
+            lines.push(
+              "> All K6 load, idempotent replay, burst resilience, and latency SLA thresholds passed.",
+              ""
+            );
+          }
+
+          lines.push(
+            "### Evidence & Artifacts",
+            "",
+            runUrl
+              ? `- **Artifact:** \`k6-performance-reports\` (\`reports/k6-summary.json\`, \`reports/next-server.log\`, 14d retention) — [Open workflow run](${runUrl})`
+              : "- **Artifact:** `k6-performance-reports` (`reports/k6-summary.json`, `reports/next-server.log`, 14d retention)",
+            ""
+          );
+
+          fs.appendFileSync(summaryPath, lines.join("\n"));
+          EOF
+
+      - name: Upload K6 performance reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k6-performance-reports
+          path: reports/
+          retention-days: 14
