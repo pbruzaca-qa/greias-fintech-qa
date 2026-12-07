@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("QA // Study Hub Drawer — Navigation & Accessibility", () => {
-  test.beforeEach(async ({ request }) => {
-    const resetResponse = await request.post("/api/reset");
+  test.beforeEach(async ({ page }) => {
+    const resetResponse = await page.request.post("/api/reset");
     expect(resetResponse.ok()).toBeTruthy();
   });
 

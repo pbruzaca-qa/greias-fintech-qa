@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { applyChaosMiddleware } from "@/lib/chaos";
+import { attachSessionCookie, resolveSession } from "@/lib/session";
 import { executePixTransfer } from "@/lib/store";
 import { PixKeyType } from "@/lib/types";
 import { validatePixTransferInput } from "@/lib/validation";
@@ -7,21 +8,30 @@ import { validatePixTransferInput } from "@/lib/validation";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
-  const chaosResponse = await applyChaosMiddleware({ allowServerError: true });
-  if (chaosResponse) return chaosResponse;
+  const session = await resolveSession(request);
+  const chaosResponse = await applyChaosMiddleware(session.sessionId, {
+    allowServerError: true,
+  });
+  if (chaosResponse) {
+    return attachSessionCookie(chaosResponse, session, request);
+  }
 
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
   } catch {
-    return NextResponse.json(
-      {
-        error: {
-          code: "INVALID_JSON",
-          message: "Request body must be valid JSON.",
+    return attachSessionCookie(
+      NextResponse.json(
+        {
+          error: {
+            code: "INVALID_JSON",
+            message: "Request body must be valid JSON.",
+          },
         },
-      },
-      { status: 400 }
+        { status: 400 }
+      ),
+      session,
+      request
     );
   }
 
@@ -35,8 +45,8 @@ export async function POST(request: Request) {
     typeof body.amountInput === "string"
       ? body.amountInput
       : typeof body.amountInput === "number"
-        ? String(body.amountInput)
-        : "";
+      ? String(body.amountInput)
+      : "";
   const memo = typeof body.memo === "string" ? body.memo : undefined;
 
   const validation = validatePixTransferInput({
@@ -48,20 +58,24 @@ export async function POST(request: Request) {
   });
 
   if (!validation.valid) {
-    return NextResponse.json(
-      {
-        error: {
-          code: "VALIDATION_ERROR",
-          message: "One or more Pix transfer fields failed server validation.",
-          details: validation.errors,
+    return attachSessionCookie(
+      NextResponse.json(
+        {
+          error: {
+            code: "VALIDATION_ERROR",
+            message: "One or more Pix transfer fields failed server validation.",
+            details: validation.errors,
+          },
         },
-      },
-      { status: 422 }
+        { status: 422 }
+      ),
+      session,
+      request
     );
   }
 
   const idempotencyKey = request.headers.get("Idempotency-Key");
-  const result = executePixTransfer({
+  const result = await executePixTransfer(session.sessionId, {
     keyType,
     pixKey,
     recipientName,
@@ -71,18 +85,26 @@ export async function POST(request: Request) {
   });
 
   if (!result.ok) {
-    return NextResponse.json(
-      {
-        error: {
-          code: result.code,
-          message: result.message,
+    return attachSessionCookie(
+      NextResponse.json(
+        {
+          error: {
+            code: result.code,
+            message: result.message,
+          },
         },
-      },
-      { status: result.status }
+        { status: result.status }
+      ),
+      session,
+      request
     );
   }
 
-  return NextResponse.json(result.data, {
-    status: result.data.idempotentReplay ? 200 : 201,
-  });
+  return attachSessionCookie(
+    NextResponse.json(result.data, {
+      status: result.data.idempotentReplay ? 200 : 201,
+    }),
+    session,
+    request
+  );
 }

@@ -10,8 +10,8 @@ function parseCurrencyToCents(formatted: string): number {
 }
 
 test.describe("Instant Transfers — Pix & Wire Flows", () => {
-  test.beforeEach(async ({ request }) => {
-    const resetResponse = await request.post("/api/reset");
+  test.beforeEach(async ({ page }) => {
+    const resetResponse = await page.request.post("/api/reset");
     expect(resetResponse.ok()).toBeTruthy();
   });
 
@@ -31,7 +31,7 @@ test.describe("Instant Transfers — Pix & Wire Flows", () => {
       .fill("kinetic@sandbox.greias.test");
 
     await expect(page.getByTestId("input-pix-recipient")).toHaveValue(
-      "Kinetic Sandbox Merchant",
+      "Kinetic Sandbox Merchant"
     );
 
     await page.getByTestId("input-pix-amount").fill("250.00");
@@ -61,7 +61,7 @@ test.describe("Instant Transfers — Pix & Wire Flows", () => {
     const balanceLocator = page.getByTestId("workspace-balance");
     await expect(balanceLocator).toBeVisible();
     const initialBalanceCents = parseCurrencyToCents(
-      await balanceLocator.innerText(),
+      await balanceLocator.innerText()
     );
 
     await page.getByTestId("rail-wire-btn").click();
@@ -87,16 +87,15 @@ test.describe("Instant Transfers — Pix & Wire Flows", () => {
     await expect(receipt).toContainText("$502.50");
 
     const updatedBalanceCents = parseCurrencyToCents(
-      await balanceLocator.innerText(),
+      await balanceLocator.innerText()
     );
     expect(updatedBalanceCents).toBe(initialBalanceCents - 50_250);
   });
 
   test("validates zero Pix amount on client and blocks self-transfer on server", async ({
     page,
-    request,
   }) => {
-    const accountResponse = await request.get("/api/account");
+    const accountResponse = await page.request.get("/api/account");
     expect(accountResponse.ok()).toBeTruthy();
     const accountData = (await accountResponse.json()) as {
       account: { email: string };
@@ -109,7 +108,7 @@ test.describe("Instant Transfers — Pix & Wire Flows", () => {
     await page.getByTestId("submit-pix-btn").click();
 
     await expect(page.getByTestId("error-pix-amount")).toHaveText(
-      "Transfer amount must be greater than $0.00.",
+      "Transfer amount must be greater than $0.00."
     );
 
     await page.getByTestId("select-pix-key-type").selectOption("EMAIL");

@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("Smoke — Landing, Navigation & Environment Controls", () => {
-  test.beforeEach(async ({ request }) => {
-    const resetResponse = await request.post("/api/reset");
+  test.beforeEach(async ({ page }) => {
+    const resetResponse = await page.request.post("/api/reset");
     expect(resetResponse.ok()).toBeTruthy();
   });
 
@@ -21,7 +21,7 @@ test.describe("Smoke — Landing, Navigation & Environment Controls", () => {
     await expect(page.getByTestId("brand-home-link")).toBeVisible();
     await expect(page.getByTestId("brand-home-link")).toContainText("GRÉIAS");
     await expect(page.getByTestId("educational-notice")).toHaveText(
-      "Educational environment. All operations are fictional.",
+      "Educational environment. All operations are fictional."
     );
     await expect(page.getByTestId("reset-environment-btn")).toBeEnabled();
 
@@ -39,37 +39,37 @@ test.describe("Smoke — Landing, Navigation & Environment Controls", () => {
       page.getByRole("heading", {
         level: 1,
         name: /Banking, stripped to pure precision\./i,
-      }),
+      })
     ).toBeVisible();
 
     await expect(page.getByTestId("open-account-cta")).toHaveAttribute(
       "href",
-      "/open-account",
+      "/open-account"
     );
     await expect(page.getByTestId("explore-card-cta")).toHaveAttribute(
       "href",
-      "/workspace",
+      "/workspace"
     );
 
     await expect(page.getByTestId("pillar-01")).toHaveAttribute(
       "href",
-      "/workspace?module=transfers",
+      "/workspace?module=transfers"
     );
     await expect(page.getByTestId("pillar-01")).toContainText(
-      "INSTANT TRANSFERS",
+      "INSTANT TRANSFERS"
     );
 
     await expect(page.getByTestId("pillar-02")).toHaveAttribute(
       "href",
-      "/workspace?module=card",
+      "/workspace?module=card"
     );
     await expect(page.getByTestId("pillar-02")).toContainText(
-      "SMART CARD CONTROL",
+      "SMART CARD CONTROL"
     );
 
     await expect(page.getByTestId("pillar-03")).toHaveAttribute(
       "href",
-      "/workspace?module=statement",
+      "/workspace?module=statement"
     );
     await expect(page.getByTestId("pillar-03")).toContainText("LIVE STATEMENT");
 

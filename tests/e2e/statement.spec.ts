@@ -1,16 +1,15 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("Live Statement — Filters, Inspector Modal & Exports", () => {
-  test.beforeEach(async ({ request }) => {
-    const resetResponse = await request.post("/api/reset");
+  test.beforeEach(async ({ page }) => {
+    const resetResponse = await page.request.post("/api/reset");
     expect(resetResponse.ok()).toBeTruthy();
   });
 
   test("filters ledger by status, type, and search query, and resets empty state", async ({
     page,
-    request,
   }) => {
-    const pixRes = await request.post("/api/transfers/pix", {
+    const pixRes = await page.request.post("/api/transfers/pix", {
       headers: { "Idempotency-Key": "e2e_stmt_pix_01" },
       data: {
         keyType: "EMAIL",
@@ -25,12 +24,12 @@ test.describe("Live Statement — Filters, Inspector Modal & Exports", () => {
       receipt: { transactionId: string };
     };
 
-    const freezeRes = await request.patch("/api/card/status", {
+    const freezeRes = await page.request.patch("/api/card/status", {
       data: { status: "FROZEN" },
     });
     expect(freezeRes.ok()).toBeTruthy();
 
-    const declinedRes = await request.post("/api/card/purchase", {
+    const declinedRes = await page.request.post("/api/card/purchase", {
       headers: { "Idempotency-Key": "e2e_stmt_buy_01" },
       data: {
         merchantName: "Declined Store QA",
@@ -58,15 +57,15 @@ test.describe("Live Statement — Filters, Inspector Modal & Exports", () => {
       .fill(pixPayload.receipt.transactionId);
 
     await expect(
-      page.getByTestId(`statement-row-${pixPayload.receipt.transactionId}`),
+      page.getByTestId(`statement-row-${pixPayload.receipt.transactionId}`)
     ).toBeVisible();
     await expect(page.getByTestId("statement-count-badge")).toContainText(
-      /^Showing 1 of \d+$/,
+      /^Showing 1 of \d+$/
     );
 
     await page.getByTestId("statement-search-input").fill("ZZZ-NO-MATCH-999");
     await expect(page.getByTestId("statement-empty-state")).toHaveText(
-      "No transactions match your current filters.",
+      "No transactions match your current filters."
     );
 
     await page.getByRole("button", { name: "Reset filters" }).click();
@@ -75,9 +74,8 @@ test.describe("Live Statement — Filters, Inspector Modal & Exports", () => {
 
   test("opens transaction inspector modal with raw JSON, closes with Escape, and restores focus", async ({
     page,
-    request,
   }) => {
-    const pixRes = await request.post("/api/transfers/pix", {
+    const pixRes = await page.request.post("/api/transfers/pix", {
       headers: { "Idempotency-Key": "e2e_stmt_inspect_01" },
       data: {
         keyType: "EMAIL",
@@ -95,7 +93,7 @@ test.describe("Live Statement — Filters, Inspector Modal & Exports", () => {
     await page.goto("/workspace?module=statement");
 
     const inspectBtn = page.getByTestId(
-      `inspect-tx-${pixPayload.receipt.transactionId}`,
+      `inspect-tx-${pixPayload.receipt.transactionId}`
     );
     await expect(inspectBtn).toBeVisible();
     await inspectBtn.click();
@@ -108,7 +106,6 @@ test.describe("Live Statement — Filters, Inspector Modal & Exports", () => {
     await expect(modal).toContainText("COMPLETED");
 
     await page.keyboard.press("Escape");
-
     await expect(modal).toBeHidden();
     await expect(inspectBtn).toBeFocused();
   });
@@ -126,7 +123,7 @@ test.describe("Live Statement — Filters, Inspector Modal & Exports", () => {
       csvBtn.click(),
     ]);
     expect(csvDownload.suggestedFilename()).toMatch(
-      /^greias-statement-\d+\.csv$/,
+      /^greias-statement-\d+\.csv$/
     );
 
     const [jsonDownload] = await Promise.all([
@@ -134,7 +131,7 @@ test.describe("Live Statement — Filters, Inspector Modal & Exports", () => {
       jsonBtn.click(),
     ]);
     expect(jsonDownload.suggestedFilename()).toMatch(
-      /^greias-statement-\d+\.json$/,
+      /^greias-statement-\d+\.json$/
     );
   });
 });

@@ -1,17 +1,25 @@
 import { NextResponse } from "next/server";
-import { getActiveSnapshot } from "@/lib/store";
+import { resolveExistingSessionId } from "@/lib/session";
+import {
+  getExistingSessionHealth,
+  getReadOnlyBaselineHealth,
+} from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
-  const snapshot = getActiveSnapshot();
+export async function GET(request: Request) {
+  const sessionId = await resolveExistingSessionId(request);
+  const healthState = sessionId
+    ? await getExistingSessionHealth(sessionId)
+    : getReadOnlyBaselineHealth();
+
   return NextResponse.json(
     {
       service: "greias-fintech-qa",
       status: "ok",
       educationalEnvironment: true,
-      activeAccountHolder: snapshot.account.fullName,
-      chaosEnabled: snapshot.chaos.enabled,
+      activeAccountHolder: healthState.activeAccountHolder,
+      chaosEnabled: healthState.chaosEnabled,
       timestamp: new Date().toISOString(),
     },
     { status: 200 }

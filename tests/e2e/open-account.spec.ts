@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("Account Opening — Onboarding & KYC Validation", () => {
-  test.beforeEach(async ({ request }) => {
-    const resetResponse = await request.post("/api/reset");
+  test.beforeEach(async ({ page }) => {
+    const resetResponse = await page.request.post("/api/reset");
     expect(resetResponse.ok()).toBeTruthy();
   });
 
@@ -12,7 +12,7 @@ test.describe("Account Opening — Onboarding & KYC Validation", () => {
     await page.goto("/open-account");
 
     await expect(
-      page.getByRole("heading", { level: 1, name: "Open Digital Account" }),
+      page.getByRole("heading", { level: 1, name: "Open Digital Account" })
     ).toBeVisible();
 
     await page.getByTestId("input-full-name").fill("Helena Vance");
@@ -29,11 +29,9 @@ test.describe("Account Opening — Onboarding & KYC Validation", () => {
 
     await expect(page).toHaveURL(/\/workspace$/);
     await expect(page.getByTestId("workspace-account-holder")).toHaveText(
-      "Helena Vance",
+      "Helena Vance"
     );
-    await expect(page.getByTestId("workspace-balance")).toHaveText(
-      "$4,200.50",
-    );
+    await expect(page.getByTestId("workspace-balance")).toHaveText("$4,200.50");
   });
 
   test("blocks repeated-digit Tax ID, invalid/excessive deposit, and unaccepted terms", async ({
@@ -50,20 +48,20 @@ test.describe("Account Opening — Onboarding & KYC Validation", () => {
 
     await expect(page).toHaveURL(/\/open-account$/);
     await expect(page.getByTestId("error-document-id")).toHaveText(
-      "Repeated single-digit Tax IDs are not permitted.",
+      "Repeated single-digit Tax IDs are not permitted."
     );
     await expect(page.getByTestId("error-initial-deposit")).toHaveText(
-      "Enter a valid non-negative amount with up to 2 decimal places (e.g., 1500.00).",
+      "Enter a valid non-negative amount with up to 2 decimal places (e.g., 1500.00)."
     );
     await expect(page.getByTestId("error-accept-terms")).toHaveText(
-      "You must acknowledge that this is an educational environment with fictional operations.",
+      "You must acknowledge that this is an educational environment with fictional operations."
     );
 
     await page.getByTestId("input-initial-deposit").fill("100000.01");
     await page.getByTestId("submit-open-account-btn").click();
 
     await expect(page.getByTestId("error-initial-deposit")).toHaveText(
-      "Initial fictional deposit cannot exceed $100,000.00.",
+      "Initial fictional deposit cannot exceed $100,000.00."
     );
   });
 
@@ -76,7 +74,7 @@ test.describe("Account Opening — Onboarding & KYC Validation", () => {
 
     await expect(page).toHaveURL(/\/workspace$/);
     await expect(page.getByTestId("workspace-account-holder")).toHaveText(
-      "Perseu B.",
+      "Perseu B."
     );
   });
 });

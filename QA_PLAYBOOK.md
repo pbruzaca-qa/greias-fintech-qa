@@ -4,7 +4,7 @@
 
 **Production URL:** [`https://greias-fintech-qa.vercel.app`](https://greias-fintech-qa.vercel.app)
 
-> **Environment Note (Local vs. Vercel):** State is stored in server memory via `globalThis` (`src/lib/store.ts`). When practicing multi-step flows or Chaos Monkey drills, local execution (`npm run dev` / `npm run start`, or `npm.cmd` on Windows PowerShell) provides a single continuous Node.js process, whereas Vercel Serverless may reset state across cold starts or separate instances.
+> **Environment & Isolation Note (Local vs. Vercel):** Each visitor receives an isolated sandbox tied to the strictly technical, anonymous `greias_session` `HttpOnly` cookie (HMAC-SHA256 via Web Crypto API). Persistence uses a Dual-Adapter (`src/lib/session-store.ts`): **Upstash Redis** (24-hour TTL) across Vercel serverless instances when configured, and an automatic **in-memory LRU/TTL store** (24-hour TTL, 1,000-session cap) locally (`npm run dev` / `npm run start`, or `npm.cmd` on Windows PowerShell) and in CI.
 
 ---
 
@@ -32,7 +32,7 @@
 
 ## 3. REST API Surface (13 Endpoints)
 
-- `GET /api/health` — Service health & Chaos status
+- `GET /api/health` — Service health & Chaos status (stateless/read-only when called without a session cookie so health checks never allocate ghost sessions)
 - `GET /api/account` — Active account, masked card summary, limits, recent entries
 - `POST /api/accounts` — Create fictional account (`201`, `422`, `400`)
 - `POST /api/transfers/pix` — Execute Pix transfer (`201`, `200` idempotent replay, `422`, `400`)
@@ -43,8 +43,8 @@
 - `POST /api/card/purchase` — Simulate card authorization (`201`, `422` + `DECLINED` ledger entry)
 - `POST /api/card/pay-invoice` — Pay current invoice from checking balance (`200`, `422`)
 - `GET /api/statement?type=&status=&q=` — Query filtered ledger entries (`200`)
-- `POST /api/reset` — Deterministic reset to `Perseu B.` seed (`200`)
-- `GET / PUT /api/chaos` — Inspect or configure Chaos Monkey faults (`200`)
+- `POST /api/reset` — Deterministic reset to `Perseu B.` seed for the active visitor session only (`200`)
+- `GET / PUT /api/chaos` — Inspect or configure Chaos Monkey faults for the active visitor session (`200`)
 
 > **Postman Quick Start:** Open `QA // Study Hub` from the top utility bar → `02 BUSINESS RULES` → download the generated **Postman Collection (`.json`)**, or run the automated CI suite in [`tests/postman/greias-api.postman_collection.json`](./tests/postman/greias-api.postman_collection.json).
 
@@ -56,7 +56,7 @@ Accessible across all routes (`/`, `/open-account`, `/workspace`, and `404`):
 
 - **`QA // Study Hub`**: Opens the 7-module study & specification drawer (`01 ABOUT & HOW TO USE`, `02 BUSINESS RULES`, `03 STUDY TRACKS` saved in `localStorage` under `greias-lab-study-tracks-v1`, `04 QA GUIDE`, `05 QA BOARD`, `06 DESIGN SPECS`, `07 LAB COMMS`).
 - **`QA // Chaos Monkey`** *(changes to **`QA // Chaos Active`** when enabled)*: Opens the Chaos Monkey fault-injection panel (`Latency`, `HTTP 500`, `HTTP 504`, `HTTP 429`, `Bypass Client Validation`, `Stale Balance UI Desync`, `Disable Idempotency`).
-- **`Reset environment`**: Deterministically restores the `Perseu B.` seed account and ledger state.
+- **`Reset environment`**: Deterministically restores the `Perseu B.` seed account and ledger state for the current visitor session.
 
 ---
 
@@ -75,16 +75,17 @@ Accessible across all routes (`/`, `/open-account`, `/workspace`, and `404`):
 11. **Server-Side Statement Filtering & Export**: Filter by `DECLINED` and search `Frozen`, inspect JSON details in the modal (`Esc` returns focus), and verify exported CSV/JSON accuracy.
 12. **Browser Translation & Accessibility (`BUG-GRE-001` regression)**: Test keyboard navigation (`Tab`, `Enter`, `Esc`) across drawers, modals, and footer links, and test toggling Pix/Wire with Chrome page translation active.
 13. **Chaos State Sync Across Reload (`BUG-GRE-002` regression)**: Enable `Force HTTP 500 Outage`, reload `/workspace`, and verify the `QA // Chaos Active` indicator remains active via `GET /api/chaos` even when `/api/account` fails.
-14. **Custom 404 & Navigation Resilience**: Visit an unknown path (e.g., `/non-existent-route`), verify the editorial `404` page (`"This route does not exist."`), `Return to Home →`, `Open Workspace`, and `SiteFooter` (`GitHub` link with `rel="noopener noreferrer"`).
+14. **Custom 404 & Navigation Resilience**: Visit an unknown path (e.g., `/non-existent-route`), verify the editorial `404` page (`"This route does not exist."`), `Return to Home →`, `Open Workspace`, and `SiteFooter` (`GitHub` link with `rel="noopener noreferrer"` and the technical `greias_session` notice).
 15. **Study Hub & Postman Collection Workflow**: Download the `.json` collection from `02 BUSINESS RULES`, import into Postman, exercise the 13 routes, and verify `03 STUDY TRACKS` progress persists in `localStorage` across reloads.
 16. **SEO, Open Graph & Performance Baseline**: Verify `/sitemap.xml`, `/robots.txt` (disallowing `/api/`), `/opengraph-image` (`1200×630` PNG), and compare Network/Lighthouse runs against the production baseline (`19` requests, `281 kB` transferred, Performance `100`, Accessibility `95`, Best Practices `100`).
+17. **Multi-Visitor Session Isolation**: Open two separate browser contexts (e.g., regular window + incognito window). In Visitor A, open a custom account, send a Pix transfer, and toggle `Force HTTP 500 Outage` or `Reset environment`; in Visitor B, verify that the account holder, balance, `Live Statement`, and healthy Chaos state remain completely unaffected. Also confirm `GET /api/health` without cookies returns the `Perseu B.` baseline.
 
 ---
 
-## 6. Automated Regression & Performance Suites
+## 6. Automated Regression & Load Suites
 
 | Layer | Location | Execution Command | CI Workflow |
 | --- | --- | --- | --- |
 | **API Contracts (Newman)** | `tests/postman/` | `npx --yes newman@6 run tests/postman/greias-api.postman_collection.json -e tests/postman/greias-local.postman_environment.json` | `.github/workflows/api_tests.yml` |
-| **E2E Browser (Playwright)** | `tests/e2e/` (`7` specs, `20` tests) | `npm run test:e2e` | `.github/workflows/e2e_tests.yml` |
+| **E2E Browser (Playwright)** | `tests/e2e/` (`8` specs, `22` tests) | `npm run test:e2e` | `.github/workflows/e2e_tests.yml` |
 | **Performance / Load (k6)** | `tests/k6/` (`smoke.js`, `load.js`) | `npm run test:k6:smoke` / `npm run test:k6` | `.github/workflows/k6_tests.yml` |

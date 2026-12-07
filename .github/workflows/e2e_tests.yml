@@ -107,7 +107,7 @@ jobs:
 
           if (!fs.existsSync(reportPath)) {
             const fallbackLines = [
-              "## E2E CI — Execution Summary · 🔴 `FAIL`",
+              "## E2E CI — Execution Summary · `FAIL`",
               "",
               "> Playwright JSON report (`test-results/playwright-results.json`) was not generated. Review the failed stage below.",
               "",
@@ -148,6 +148,7 @@ jobs:
             "statement.spec.ts": "Live Statement",
             "study-hub.spec.ts": "Study Hub",
             "chaos-monkey.spec.ts": "Chaos Monkey",
+            "session-isolation.spec.ts": "Session Isolation",
           };
 
           const areaMap = new Map();
@@ -219,10 +220,10 @@ jobs:
           const isFlakyPass =
             failed === 0 && flaky > 0 && process.env.STEP_E2E === "success";
           const headerBadge = isCleanPass
-            ? "🟢 `PASSED`"
+            ? "`PASSED`"
             : isFlakyPass
-              ? "🟡 `PASSED (FLAKY)`"
-              : "🔴 `FAILED`";
+            ? "`PASSED (FLAKY)`"
+            : "`FAILED`";
 
           const bar = buildBar(passed, flaky, failed, total);
 
@@ -250,8 +251,8 @@ jobs:
               bucket.failed > 0
                 ? "`FAIL`"
                 : bucket.flaky > 0
-                  ? "`FLAKY`"
-                  : "`PASS`";
+                ? "`FLAKY`"
+                : "`PASS`";
             lines.push(
               `| ${escapeCell(bucket.area)} | \`${escapeCell(bucket.spec)}\` | ${bucket.total} | ${formatDuration(bucket.durationMs)} | ${areaResult} |`
             );

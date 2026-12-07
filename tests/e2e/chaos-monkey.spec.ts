@@ -20,12 +20,12 @@ async function resetChaosAndStore(request: APIRequestContext) {
 }
 
 test.describe("QA // Chaos Monkey — Fault Injection & BUG-GRE-002 Regression", () => {
-  test.beforeEach(async ({ request }) => {
-    await resetChaosAndStore(request);
+  test.beforeEach(async ({ page }) => {
+    await resetChaosAndStore(page.request);
   });
 
-  test.afterEach(async ({ request }) => {
-    await resetChaosAndStore(request);
+  test.afterEach(async ({ page }) => {
+    await resetChaosAndStore(page.request);
   });
 
   test("opens Chaos Monkey drawer, closes with Escape, and restores focus", async ({
@@ -53,7 +53,7 @@ test.describe("QA // Chaos Monkey — Fault Injection & BUG-GRE-002 Regression",
   }) => {
     await page.goto("/workspace");
     await expect(page.getByTestId("workspace-account-holder")).toHaveText(
-      "Perseu B.",
+      "Perseu B."
     );
 
     const chaosToggle = page.getByTestId("chaos-drawer-toggle");
@@ -70,7 +70,7 @@ test.describe("QA // Chaos Monkey — Fault Injection & BUG-GRE-002 Regression",
     await page.reload();
 
     await expect(
-      page.getByText(/Unable to load account snapshot/i),
+      page.getByText(/Unable to load account snapshot/i)
     ).toBeVisible();
     await expect(chaosToggle).toContainText("QA // Chaos Active");
 
@@ -79,10 +79,9 @@ test.describe("QA // Chaos Monkey — Fault Injection & BUG-GRE-002 Regression",
     await expect(force500Toggle).toHaveAttribute("aria-checked", "false");
 
     await page.keyboard.press("Escape");
-
     await expect(chaosToggle).toContainText("QA // Chaos Monkey");
     await expect(page.getByTestId("workspace-account-holder")).toHaveText(
-      "Perseu B.",
+      "Perseu B."
     );
   });
 

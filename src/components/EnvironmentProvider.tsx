@@ -92,8 +92,7 @@ export function EnvironmentProvider({
 
   useEffect(() => {
     void refreshSnapshot();
-    void refreshChaos();
-  }, [refreshSnapshot, refreshChaos]);
+  }, [refreshSnapshot]);
 
   const setSnapshot: React.Dispatch<
     React.SetStateAction<AccountSnapshot | null>
