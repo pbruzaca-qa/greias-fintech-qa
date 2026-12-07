@@ -1,29 +1,45 @@
 import { NextResponse } from "next/server";
 import { applyChaosMiddleware } from "@/lib/chaos";
+import { attachSessionCookie, resolveSession } from "@/lib/session";
 import { payCurrentCardInvoice } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
-  const chaosResponse = await applyChaosMiddleware({ allowServerError: true });
-  if (chaosResponse) return chaosResponse;
+  const session = await resolveSession(request);
+  const chaosResponse = await applyChaosMiddleware(session.sessionId, {
+    allowServerError: true,
+  });
+  if (chaosResponse) {
+    return attachSessionCookie(chaosResponse, session, request);
+  }
 
   const idempotencyKey = request.headers.get("Idempotency-Key");
-  const result = payCurrentCardInvoice({ idempotencyKey });
+  const result = await payCurrentCardInvoice(session.sessionId, {
+    idempotencyKey,
+  });
 
   if (!result.ok) {
-    return NextResponse.json(
-      {
-        error: {
-          code: result.code,
-          message: result.message,
+    return attachSessionCookie(
+      NextResponse.json(
+        {
+          error: {
+            code: result.code,
+            message: result.message,
+          },
         },
-      },
-      { status: result.status }
+        { status: result.status }
+      ),
+      session,
+      request
     );
   }
 
-  return NextResponse.json(result.data, {
-    status: result.data.idempotentReplay ? 200 : 200,
-  });
+  return attachSessionCookie(
+    NextResponse.json(result.data, {
+      status: 200,
+    }),
+    session,
+    request
+  );
 }

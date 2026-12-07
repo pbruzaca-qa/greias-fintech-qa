@@ -1,3 +1,4 @@
+import { getSessionState, setSessionState, withSessionLock } from "./session-store";
 import {
   AccountSnapshot,
   CardActionSuccessResponse,
@@ -5,6 +6,7 @@ import {
   ChaosConfig,
   DigitalAccount,
   GreiasCard,
+  GreiasSessionState,
   LedgerEntry,
   PixKeyType,
   TransferLimitsSummary,
@@ -17,26 +19,9 @@ export const PER_TX_LIMIT_CENTS = 500_000; // $5,000.00
 export const DAILY_LIMIT_CENTS = 1_000_000; // $10,000.00
 export const WIRE_FEE_CENTS = 250; // $2.50
 
-interface CardSecretRecord {
-  fullPan: string;
-  cvv: string;
-}
-
-interface GreiasMemoryStore {
-  activeAccountId: string;
-  accounts: Record<string, DigitalAccount>;
-  cardsByAccountId: Record<string, GreiasCard>;
-  cardSecretsByAccountId: Record<string, CardSecretRecord>;
-  ledgerByAccountId: Record<string, LedgerEntry[]>;
-  idempotencyCache: Record<string, AccountSnapshot>;
-  transferIdempotencyCache: Record<string, TransferSuccessResponse>;
-  cardActionIdempotencyCache: Record<string, CardActionSuccessResponse>;
-  chaos: ChaosConfig;
-}
-
 const DEFAULT_ACCOUNT_ID = "acc_perseu_b";
 
-function createSeedState(): GreiasMemoryStore {
+function createSeedState(): GreiasSessionState {
   const seedAccount: DigitalAccount = {
     id: DEFAULT_ACCOUNT_ID,
     fullName: "Perseu B.",
@@ -127,18 +112,12 @@ function createSeedState(): GreiasMemoryStore {
   };
 }
 
-const globalForGreias = globalThis as unknown as {
-  __greiasStore?: GreiasMemoryStore;
-};
-
-function getStore(): GreiasMemoryStore {
-  if (!globalForGreias.__greiasStore) {
-    globalForGreias.__greiasStore = createSeedState();
-  }
-  return globalForGreias.__greiasStore;
+async function readOrSeedState(sessionId: string): Promise<GreiasSessionState> {
+  const existing = await getSessionState(sessionId);
+  return existing ?? createSeedState();
 }
 
-function isIdempotencyActive(store: GreiasMemoryStore): boolean {
+function isIdempotencyActive(store: GreiasSessionState): boolean {
   return !(store.chaos.enabled && store.chaos.disableIdempotency);
 }
 
@@ -166,8 +145,7 @@ function computeDailyLimits(
   };
 }
 
-export function getActiveSnapshot(): AccountSnapshot {
-  const store = getStore();
+function buildSnapshot(store: GreiasSessionState): AccountSnapshot {
   const account =
     store.accounts[store.activeAccountId] ?? store.accounts[DEFAULT_ACCOUNT_ID];
   const card = store.cardsByAccountId[account.id];
@@ -183,17 +161,56 @@ export function getActiveSnapshot(): AccountSnapshot {
   };
 }
 
-export function getStatementEntries(filters?: {
-  type?: string;
-  status?: string;
-  q?: string;
-}): {
+export function getReadOnlyBaselineHealth(): {
+  activeAccountHolder: string;
+  chaosEnabled: boolean;
+} {
+  return {
+    activeAccountHolder: "Perseu B.",
+    chaosEnabled: false,
+  };
+}
+
+export async function getExistingSessionHealth(sessionId: string): Promise<{
+  activeAccountHolder: string;
+  chaosEnabled: boolean;
+}> {
+  const existing = await getSessionState(sessionId);
+  if (!existing) {
+    return getReadOnlyBaselineHealth();
+  }
+
+  const account =
+    existing.accounts[existing.activeAccountId] ??
+    existing.accounts[DEFAULT_ACCOUNT_ID];
+
+  return {
+    activeAccountHolder: account.fullName,
+    chaosEnabled: existing.chaos.enabled,
+  };
+}
+
+export async function getActiveSnapshot(
+  sessionId: string
+): Promise<AccountSnapshot> {
+  const store = await readOrSeedState(sessionId);
+  return buildSnapshot(store);
+}
+
+export async function getStatementEntries(
+  sessionId: string,
+  filters?: {
+    type?: string;
+    status?: string;
+    q?: string;
+  }
+): Promise<{
   account: DigitalAccount;
   entries: LedgerEntry[];
   totalCount: number;
   limits: TransferLimitsSummary;
-} {
-  const store = getStore();
+}> {
+  const store = await readOrSeedState(sessionId);
   const account =
     store.accounts[store.activeAccountId] ?? store.accounts[DEFAULT_ACCOUNT_ID];
   const allEntries = store.ledgerByAccountId[account.id] ?? [];
@@ -239,406 +256,449 @@ export function getStatementEntries(filters?: {
   };
 }
 
-export function getChaosConfig(): ChaosConfig {
-  return { ...getStore().chaos };
-}
-
-export function updateChaosConfig(next: Partial<ChaosConfig>): ChaosConfig {
-  const store = getStore();
-  const updated: ChaosConfig = {
-    enabled: next.enabled ?? store.chaos.enabled,
-    latencyMs: next.latencyMs ?? store.chaos.latencyMs,
-    forceServerError: next.forceServerError ?? store.chaos.forceServerError,
-    forceGatewayTimeout:
-      next.forceGatewayTimeout ?? store.chaos.forceGatewayTimeout,
-    forceRateLimit: next.forceRateLimit ?? store.chaos.forceRateLimit,
-    bypassClientValidation:
-      next.bypassClientValidation ?? store.chaos.bypassClientValidation,
-    staleBalanceDesync:
-      next.staleBalanceDesync ?? store.chaos.staleBalanceDesync,
-    disableIdempotency:
-      next.disableIdempotency ?? store.chaos.disableIdempotency,
-  };
-
-  if (
-    next.enabled === undefined &&
-    (updated.latencyMs > 0 ||
-      updated.forceServerError ||
-      updated.forceGatewayTimeout ||
-      updated.forceRateLimit ||
-      updated.bypassClientValidation ||
-      updated.staleBalanceDesync ||
-      updated.disableIdempotency)
-  ) {
-    updated.enabled = true;
-  }
-
-  store.chaos = updated;
+export async function getChaosConfig(sessionId: string): Promise<ChaosConfig> {
+  const store = await readOrSeedState(sessionId);
   return { ...store.chaos };
 }
 
-export function resetEnvironment(resetChaos = false): AccountSnapshot {
-  const currentChaos = getStore().chaos;
-  const fresh = createSeedState();
-  if (!resetChaos) {
-    fresh.chaos = { ...currentChaos };
-  }
-  globalForGreias.__greiasStore = fresh;
-  return getActiveSnapshot();
+export async function updateChaosConfig(
+  sessionId: string,
+  next: Partial<ChaosConfig>
+): Promise<ChaosConfig> {
+  return withSessionLock(sessionId, async () => {
+    const store = await readOrSeedState(sessionId);
+    const updated: ChaosConfig = {
+      enabled: next.enabled ?? store.chaos.enabled,
+      latencyMs: next.latencyMs ?? store.chaos.latencyMs,
+      forceServerError: next.forceServerError ?? store.chaos.forceServerError,
+      forceGatewayTimeout:
+        next.forceGatewayTimeout ?? store.chaos.forceGatewayTimeout,
+      forceRateLimit: next.forceRateLimit ?? store.chaos.forceRateLimit,
+      bypassClientValidation:
+        next.bypassClientValidation ?? store.chaos.bypassClientValidation,
+      staleBalanceDesync:
+        next.staleBalanceDesync ?? store.chaos.staleBalanceDesync,
+      disableIdempotency:
+        next.disableIdempotency ?? store.chaos.disableIdempotency,
+    };
+
+    if (
+      next.enabled === undefined &&
+      (updated.latencyMs > 0 ||
+        updated.forceServerError ||
+        updated.forceGatewayTimeout ||
+        updated.forceRateLimit ||
+        updated.bypassClientValidation ||
+        updated.staleBalanceDesync ||
+        updated.disableIdempotency)
+    ) {
+      updated.enabled = true;
+    }
+
+    store.chaos = updated;
+    await setSessionState(sessionId, store);
+    return { ...store.chaos };
+  });
 }
 
-export function getCachedIdempotentAccount(key: string): AccountSnapshot | null {
-  const store = getStore();
+export async function resetEnvironment(
+  sessionId: string,
+  resetChaos = false
+): Promise<AccountSnapshot> {
+  return withSessionLock(sessionId, async () => {
+    const existing = await readOrSeedState(sessionId);
+    const fresh = createSeedState();
+    if (!resetChaos) {
+      fresh.chaos = { ...existing.chaos };
+    }
+    await setSessionState(sessionId, fresh);
+    return buildSnapshot(fresh);
+  });
+}
+
+export async function getCachedIdempotentAccount(
+  sessionId: string,
+  key: string
+): Promise<AccountSnapshot | null> {
+  const store = await readOrSeedState(sessionId);
   if (!isIdempotencyActive(store)) return null;
   return store.idempotencyCache[key] ?? null;
 }
 
-export function createDigitalAccount(params: {
-  fullName: string;
-  email: string;
-  documentId: string;
-  initialDepositCents: number;
-  idempotencyKey?: string | null;
-}): AccountSnapshot {
-  const store = getStore();
-
-  if (
-    isIdempotencyActive(store) &&
-    params.idempotencyKey &&
-    store.idempotencyCache[params.idempotencyKey]
-  ) {
-    return store.idempotencyCache[params.idempotencyKey];
+export async function createDigitalAccount(
+  sessionId: string,
+  params: {
+    fullName: string;
+    email: string;
+    documentId: string;
+    initialDepositCents: number;
+    idempotencyKey?: string | null;
   }
+): Promise<AccountSnapshot> {
+  return withSessionLock(sessionId, async () => {
+    const store = await readOrSeedState(sessionId);
 
-  const accountCount = Object.keys(store.accounts).length;
-  const suffix = String(10000 + accountCount * 137).slice(-5);
-  const accountId = `acc_${Date.now()}_${accountCount}`;
-  const cardLast4 = String(4821 + accountCount).slice(-4);
-  const nowIso = new Date().toISOString();
+    if (
+      isIdempotencyActive(store) &&
+      params.idempotencyKey &&
+      store.idempotencyCache[params.idempotencyKey]
+    ) {
+      return store.idempotencyCache[params.idempotencyKey];
+    }
 
-  const newAccount: DigitalAccount = {
-    id: accountId,
-    fullName: params.fullName.trim(),
-    cardHolderName: toCardHolderName(params.fullName),
-    email: params.email.trim().toLowerCase(),
-    documentId: formatDocumentId(params.documentId),
-    branchCode: "0001-9",
-    accountNumber: `${suffix}-3`,
-    balanceCents: params.initialDepositCents,
-    currency: "USD",
-    tier: "BLACK_QA",
-    createdAt: nowIso,
-    isDefaultSeed: false,
-  };
+    const accountCount = Object.keys(store.accounts).length;
+    const suffix = String(10000 + accountCount * 137).slice(-5);
+    const accountId = `acc_${Date.now()}_${accountCount}`;
+    const cardLast4 = String(4821 + accountCount).slice(-4);
+    const nowIso = new Date().toISOString();
 
-  const newCard: GreiasCard = {
-    id: `card_${accountId}`,
-    accountId,
-    holderName: newAccount.cardHolderName,
-    last4: cardLast4,
-    validThru: "08/30",
-    status: "ACTIVE",
-    invoiceLimitCents: 500_000,
-    currentInvoiceCents: 0,
-  };
+    const newAccount: DigitalAccount = {
+      id: accountId,
+      fullName: params.fullName.trim(),
+      cardHolderName: toCardHolderName(params.fullName),
+      email: params.email.trim().toLowerCase(),
+      documentId: formatDocumentId(params.documentId),
+      branchCode: "0001-9",
+      accountNumber: `${suffix}-3`,
+      balanceCents: params.initialDepositCents,
+      currency: "USD",
+      tier: "BLACK_QA",
+      createdAt: nowIso,
+      isDefaultSeed: false,
+    };
 
-  const fullPan = `5489 3201 ${String(9940 + accountCount).slice(-4)} ${cardLast4}`;
-  const cvv = String(217 + accountCount * 17).slice(-3);
+    const newCard: GreiasCard = {
+      id: `card_${accountId}`,
+      accountId,
+      holderName: newAccount.cardHolderName,
+      last4: cardLast4,
+      validThru: "08/30",
+      status: "ACTIVE",
+      invoiceLimitCents: 500_000,
+      currentInvoiceCents: 0,
+    };
 
-  const entries: LedgerEntry[] =
-    params.initialDepositCents > 0
-      ? [
-          {
-            id: `tx_open_${Date.now()}`,
-            accountId,
-            type: "DEPOSIT",
-            description: "Opening Deposit (Fictional)",
-            amountCents: params.initialDepositCents,
-            balanceAfterCents: params.initialDepositCents,
-            status: "COMPLETED",
-            createdAt: nowIso,
-          },
-        ]
-      : [];
+    const fullPan = `5489 3201 ${String(9940 + accountCount).slice(-4)} ${cardLast4}`;
+    const cvv = String(217 + accountCount * 17).slice(-3);
 
-  store.accounts[accountId] = newAccount;
-  store.cardsByAccountId[accountId] = newCard;
-  store.cardSecretsByAccountId[accountId] = { fullPan, cvv };
-  store.ledgerByAccountId[accountId] = entries;
-  store.activeAccountId = accountId;
+    const entries: LedgerEntry[] =
+      params.initialDepositCents > 0
+        ? [
+            {
+              id: `tx_open_${Date.now()}`,
+              accountId,
+              type: "DEPOSIT",
+              description: "Opening Deposit (Fictional)",
+              amountCents: params.initialDepositCents,
+              balanceAfterCents: params.initialDepositCents,
+              status: "COMPLETED",
+              createdAt: nowIso,
+            },
+          ]
+        : [];
 
-  const snapshot = getActiveSnapshot();
-  if (isIdempotencyActive(store) && params.idempotencyKey) {
-    store.idempotencyCache[params.idempotencyKey] = snapshot;
-  }
+    store.accounts[accountId] = newAccount;
+    store.cardsByAccountId[accountId] = newCard;
+    store.cardSecretsByAccountId[accountId] = { fullPan, cvv };
+    store.ledgerByAccountId[accountId] = entries;
+    store.activeAccountId = accountId;
 
-  return snapshot;
+    const snapshot = buildSnapshot(store);
+    if (isIdempotencyActive(store) && params.idempotencyKey) {
+      store.idempotencyCache[params.idempotencyKey] = snapshot;
+    }
+
+    await setSessionState(sessionId, store);
+    return snapshot;
+  });
 }
 
 export type TransferDomainResult =
   | { ok: true; data: TransferSuccessResponse }
   | { ok: false; status: number; code: string; message: string };
 
-export function executePixTransfer(params: {
-  keyType: PixKeyType;
-  pixKey: string;
-  recipientName: string;
-  amountCents: number;
-  memo?: string;
-  idempotencyKey?: string | null;
-}): TransferDomainResult {
-  const store = getStore();
+export async function executePixTransfer(
+  sessionId: string,
+  params: {
+    keyType: PixKeyType;
+    pixKey: string;
+    recipientName: string;
+    amountCents: number;
+    memo?: string;
+    idempotencyKey?: string | null;
+  }
+): Promise<TransferDomainResult> {
+  return withSessionLock(sessionId, async () => {
+    const store = await readOrSeedState(sessionId);
 
-  if (
-    isIdempotencyActive(store) &&
-    params.idempotencyKey &&
-    store.transferIdempotencyCache[params.idempotencyKey]
-  ) {
-    return {
-      ok: true,
-      data: {
-        ...store.transferIdempotencyCache[params.idempotencyKey],
-        idempotentReplay: true,
-      },
+    if (
+      isIdempotencyActive(store) &&
+      params.idempotencyKey &&
+      store.transferIdempotencyCache[params.idempotencyKey]
+    ) {
+      return {
+        ok: true,
+        data: {
+          ...store.transferIdempotencyCache[params.idempotencyKey],
+          idempotentReplay: true,
+        },
+      };
+    }
+
+    const account =
+      store.accounts[store.activeAccountId] ??
+      store.accounts[DEFAULT_ACCOUNT_ID];
+    const entries = store.ledgerByAccountId[account.id] ?? [];
+    const todayPrefix = new Date().toISOString().slice(0, 10);
+    const limits = computeDailyLimits(entries, todayPrefix);
+
+    const normalizedKey = params.pixKey.trim().toLowerCase();
+    if (
+      params.keyType === "EMAIL" &&
+      normalizedKey === account.email.toLowerCase()
+    ) {
+      return {
+        ok: false,
+        status: 422,
+        code: "SELF_TRANSFER_NOT_ALLOWED",
+        message: "Cannot send a Pix transfer to your own account email.",
+      };
+    }
+
+    if (
+      params.keyType === "TAX_ID" &&
+      params.pixKey.replace(/\D/g, "") === account.documentId.replace(/\D/g, "")
+    ) {
+      return {
+        ok: false,
+        status: 422,
+        code: "SELF_TRANSFER_NOT_ALLOWED",
+        message: "Cannot send a Pix transfer to your own Tax ID.",
+      };
+    }
+
+    if (params.amountCents > limits.perTxLimitCents) {
+      return {
+        ok: false,
+        status: 422,
+        code: "LIMIT_EXCEEDED",
+        message: "Transfer exceeds the $5,000.00 per-transaction limit.",
+      };
+    }
+
+    if (params.amountCents > limits.dailyRemainingCents) {
+      return {
+        ok: false,
+        status: 422,
+        code: "LIMIT_EXCEEDED",
+        message:
+          "Transfer exceeds your $10,000.00 daily cumulative transfer limit.",
+      };
+    }
+
+    if (params.amountCents > account.balanceCents) {
+      return {
+        ok: false,
+        status: 422,
+        code: "INSUFFICIENT_FUNDS",
+        message: "Insufficient balance to complete this Pix transfer.",
+      };
+    }
+
+    const newBalance = account.balanceCents - params.amountCents;
+    account.balanceCents = newBalance;
+
+    const nowIso = new Date().toISOString();
+    const txId = `E2E-PIX-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+    const formattedTarget =
+      params.keyType === "TAX_ID"
+        ? formatDocumentId(params.pixKey)
+        : params.pixKey.trim();
+    const cleanMemo = params.memo?.trim();
+
+    const newEntry: LedgerEntry = {
+      id: txId,
+      accountId: account.id,
+      type: "PIX_OUT",
+      description: cleanMemo
+        ? `Pix to ${params.recipientName.trim()} — ${cleanMemo}`
+        : `Pix to ${params.recipientName.trim()}`,
+      amountCents: -params.amountCents,
+      feeCents: 0,
+      balanceAfterCents: newBalance,
+      recipientName: params.recipientName.trim(),
+      recipientTarget: formattedTarget,
+      status: "COMPLETED",
+      createdAt: nowIso,
     };
-  }
 
-  const account =
-    store.accounts[store.activeAccountId] ?? store.accounts[DEFAULT_ACCOUNT_ID];
-  const entries = store.ledgerByAccountId[account.id] ?? [];
-  const todayPrefix = new Date().toISOString().slice(0, 10);
-  const limits = computeDailyLimits(entries, todayPrefix);
+    store.ledgerByAccountId[account.id] = [newEntry, ...entries];
 
-  const normalizedKey = params.pixKey.trim().toLowerCase();
-  if (
-    params.keyType === "EMAIL" &&
-    normalizedKey === account.email.toLowerCase()
-  ) {
-    return {
-      ok: false,
-      status: 422,
-      code: "SELF_TRANSFER_NOT_ALLOWED",
-      message: "Cannot send a Pix transfer to your own account email.",
+    const receipt: TransferReceipt = {
+      transactionId: txId,
+      rail: "PIX",
+      recipientName: params.recipientName.trim(),
+      recipientTarget: formattedTarget,
+      amountCents: params.amountCents,
+      feeCents: 0,
+      totalDebitedCents: params.amountCents,
+      balanceAfterCents: newBalance,
+      memo: cleanMemo || undefined,
+      createdAt: nowIso,
     };
-  }
-  if (
-    params.keyType === "TAX_ID" &&
-    params.pixKey.replace(/\D/g, "") === account.documentId.replace(/\D/g, "")
-  ) {
-    return {
-      ok: false,
-      status: 422,
-      code: "SELF_TRANSFER_NOT_ALLOWED",
-      message: "Cannot send a Pix transfer to your own Tax ID.",
+
+    const responseData: TransferSuccessResponse = {
+      receipt,
+      snapshot: buildSnapshot(store),
     };
-  }
 
-  if (params.amountCents > limits.perTxLimitCents) {
-    return {
-      ok: false,
-      status: 422,
-      code: "LIMIT_EXCEEDED",
-      message: "Transfer exceeds the $5,000.00 per-transaction limit.",
-    };
-  }
-  if (params.amountCents > limits.dailyRemainingCents) {
-    return {
-      ok: false,
-      status: 422,
-      code: "LIMIT_EXCEEDED",
-      message: "Transfer exceeds your $10,000.00 daily cumulative transfer limit.",
-    };
-  }
+    if (isIdempotencyActive(store) && params.idempotencyKey) {
+      store.transferIdempotencyCache[params.idempotencyKey] = responseData;
+    }
 
-  if (params.amountCents > account.balanceCents) {
-    return {
-      ok: false,
-      status: 422,
-      code: "INSUFFICIENT_FUNDS",
-      message: "Insufficient balance to complete this Pix transfer.",
-    };
-  }
-
-  const newBalance = account.balanceCents - params.amountCents;
-  account.balanceCents = newBalance;
-
-  const nowIso = new Date().toISOString();
-  const txId = `E2E-PIX-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
-  const formattedTarget =
-    params.keyType === "TAX_ID"
-      ? formatDocumentId(params.pixKey)
-      : params.pixKey.trim();
-
-  const cleanMemo = params.memo?.trim();
-  const newEntry: LedgerEntry = {
-    id: txId,
-    accountId: account.id,
-    type: "PIX_OUT",
-    description: cleanMemo
-      ? `Pix to ${params.recipientName.trim()} — ${cleanMemo}`
-      : `Pix to ${params.recipientName.trim()}`,
-    amountCents: -params.amountCents,
-    feeCents: 0,
-    balanceAfterCents: newBalance,
-    recipientName: params.recipientName.trim(),
-    recipientTarget: formattedTarget,
-    status: "COMPLETED",
-    createdAt: nowIso,
-  };
-
-  store.ledgerByAccountId[account.id] = [newEntry, ...entries];
-
-  const receipt: TransferReceipt = {
-    transactionId: txId,
-    rail: "PIX",
-    recipientName: params.recipientName.trim(),
-    recipientTarget: formattedTarget,
-    amountCents: params.amountCents,
-    feeCents: 0,
-    totalDebitedCents: params.amountCents,
-    balanceAfterCents: newBalance,
-    memo: cleanMemo || undefined,
-    createdAt: nowIso,
-  };
-
-  const responseData: TransferSuccessResponse = {
-    receipt,
-    snapshot: getActiveSnapshot(),
-  };
-
-  if (isIdempotencyActive(store) && params.idempotencyKey) {
-    store.transferIdempotencyCache[params.idempotencyKey] = responseData;
-  }
-
-  return { ok: true, data: responseData };
+    await setSessionState(sessionId, store);
+    return { ok: true, data: responseData };
+  });
 }
 
-export function executeWireTransfer(params: {
-  bankCode: string;
-  branchCode: string;
-  accountNumber: string;
-  beneficiaryName: string;
-  beneficiaryDocumentId: string;
-  amountCents: number;
-  memo?: string;
-  idempotencyKey?: string | null;
-}): TransferDomainResult {
-  const store = getStore();
+export async function executeWireTransfer(
+  sessionId: string,
+  params: {
+    bankCode: string;
+    branchCode: string;
+    accountNumber: string;
+    beneficiaryName: string;
+    beneficiaryDocumentId: string;
+    amountCents: number;
+    memo?: string;
+    idempotencyKey?: string | null;
+  }
+): Promise<TransferDomainResult> {
+  return withSessionLock(sessionId, async () => {
+    const store = await readOrSeedState(sessionId);
 
-  if (
-    isIdempotencyActive(store) &&
-    params.idempotencyKey &&
-    store.transferIdempotencyCache[params.idempotencyKey]
-  ) {
-    return {
-      ok: true,
-      data: {
-        ...store.transferIdempotencyCache[params.idempotencyKey],
-        idempotentReplay: true,
-      },
+    if (
+      isIdempotencyActive(store) &&
+      params.idempotencyKey &&
+      store.transferIdempotencyCache[params.idempotencyKey]
+    ) {
+      return {
+        ok: true,
+        data: {
+          ...store.transferIdempotencyCache[params.idempotencyKey],
+          idempotentReplay: true,
+        },
+      };
+    }
+
+    const account =
+      store.accounts[store.activeAccountId] ??
+      store.accounts[DEFAULT_ACCOUNT_ID];
+    const entries = store.ledgerByAccountId[account.id] ?? [];
+    const todayPrefix = new Date().toISOString().slice(0, 10);
+    const limits = computeDailyLimits(entries, todayPrefix);
+
+    const normBranch = params.branchCode.replace(/\D/g, "");
+    const normSelfBranch = account.branchCode.replace(/\D/g, "");
+    const normAcct = params.accountNumber.replace(/\D/g, "");
+    const normSelfAcct = account.accountNumber.replace(/\D/g, "");
+
+    if (normBranch === normSelfBranch && normAcct === normSelfAcct) {
+      return {
+        ok: false,
+        status: 422,
+        code: "SELF_TRANSFER_NOT_ALLOWED",
+        message: "Cannot wire funds to the same source branch and account number.",
+      };
+    }
+
+    if (params.amountCents > limits.perTxLimitCents) {
+      return {
+        ok: false,
+        status: 422,
+        code: "LIMIT_EXCEEDED",
+        message: "Transfer exceeds the $5,000.00 per-transaction limit.",
+      };
+    }
+
+    if (params.amountCents > limits.dailyRemainingCents) {
+      return {
+        ok: false,
+        status: 422,
+        code: "LIMIT_EXCEEDED",
+        message:
+          "Transfer exceeds your $10,000.00 daily cumulative transfer limit.",
+      };
+    }
+
+    const totalDebit = params.amountCents + WIRE_FEE_CENTS;
+    if (totalDebit > account.balanceCents) {
+      return {
+        ok: false,
+        status: 422,
+        code: "INSUFFICIENT_FUNDS",
+        message:
+          "Insufficient balance for transfer amount plus $2.50 Wire fee.",
+      };
+    }
+
+    const newBalance = account.balanceCents - totalDebit;
+    account.balanceCents = newBalance;
+
+    const nowIso = new Date().toISOString();
+    const txId = `WIRE-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+    const targetLabel = `Bank ${params.bankCode.trim()} • ${params.branchCode.trim()} / ${params.accountNumber.trim()}`;
+    const cleanMemo = params.memo?.trim();
+
+    const newEntry: LedgerEntry = {
+      id: txId,
+      accountId: account.id,
+      type: "WIRE_OUT",
+      description: cleanMemo
+        ? `Wire to ${params.beneficiaryName.trim()} — ${cleanMemo}`
+        : `Wire to ${params.beneficiaryName.trim()}`,
+      amountCents: -params.amountCents,
+      feeCents: WIRE_FEE_CENTS,
+      balanceAfterCents: newBalance,
+      recipientName: params.beneficiaryName.trim(),
+      recipientTarget: targetLabel,
+      status: "COMPLETED",
+      createdAt: nowIso,
     };
-  }
 
-  const account =
-    store.accounts[store.activeAccountId] ?? store.accounts[DEFAULT_ACCOUNT_ID];
-  const entries = store.ledgerByAccountId[account.id] ?? [];
-  const todayPrefix = new Date().toISOString().slice(0, 10);
-  const limits = computeDailyLimits(entries, todayPrefix);
+    store.ledgerByAccountId[account.id] = [newEntry, ...entries];
 
-  const normBranch = params.branchCode.replace(/\D/g, "");
-  const normSelfBranch = account.branchCode.replace(/\D/g, "");
-  const normAcct = params.accountNumber.replace(/\D/g, "");
-  const normSelfAcct = account.accountNumber.replace(/\D/g, "");
-  if (normBranch === normSelfBranch && normAcct === normSelfAcct) {
-    return {
-      ok: false,
-      status: 422,
-      code: "SELF_TRANSFER_NOT_ALLOWED",
-      message: "Cannot wire funds to the same source branch and account number.",
+    const receipt: TransferReceipt = {
+      transactionId: txId,
+      rail: "WIRE",
+      recipientName: params.beneficiaryName.trim(),
+      recipientTarget: targetLabel,
+      amountCents: params.amountCents,
+      feeCents: WIRE_FEE_CENTS,
+      totalDebitedCents: totalDebit,
+      balanceAfterCents: newBalance,
+      memo: cleanMemo || undefined,
+      createdAt: nowIso,
     };
-  }
 
-  if (params.amountCents > limits.perTxLimitCents) {
-    return {
-      ok: false,
-      status: 422,
-      code: "LIMIT_EXCEEDED",
-      message: "Transfer exceeds the $5,000.00 per-transaction limit.",
+    const responseData: TransferSuccessResponse = {
+      receipt,
+      snapshot: buildSnapshot(store),
     };
-  }
-  if (params.amountCents > limits.dailyRemainingCents) {
-    return {
-      ok: false,
-      status: 422,
-      code: "LIMIT_EXCEEDED",
-      message: "Transfer exceeds your $10,000.00 daily cumulative transfer limit.",
-    };
-  }
 
-  const totalDebit = params.amountCents + WIRE_FEE_CENTS;
-  if (totalDebit > account.balanceCents) {
-    return {
-      ok: false,
-      status: 422,
-      code: "INSUFFICIENT_FUNDS",
-      message:
-        "Insufficient balance for transfer amount plus $2.50 Wire fee.",
-    };
-  }
+    if (isIdempotencyActive(store) && params.idempotencyKey) {
+      store.transferIdempotencyCache[params.idempotencyKey] = responseData;
+    }
 
-  const newBalance = account.balanceCents - totalDebit;
-  account.balanceCents = newBalance;
-
-  const nowIso = new Date().toISOString();
-  const txId = `WIRE-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
-  const targetLabel = `Bank ${params.bankCode.trim()} • ${params.branchCode.trim()} / ${params.accountNumber.trim()}`;
-  const cleanMemo = params.memo?.trim();
-
-  const newEntry: LedgerEntry = {
-    id: txId,
-    accountId: account.id,
-    type: "WIRE_OUT",
-    description: cleanMemo
-      ? `Wire to ${params.beneficiaryName.trim()} — ${cleanMemo}`
-      : `Wire to ${params.beneficiaryName.trim()}`,
-    amountCents: -params.amountCents,
-    feeCents: WIRE_FEE_CENTS,
-    balanceAfterCents: newBalance,
-    recipientName: params.beneficiaryName.trim(),
-    recipientTarget: targetLabel,
-    status: "COMPLETED",
-    createdAt: nowIso,
-  };
-
-  store.ledgerByAccountId[account.id] = [newEntry, ...entries];
-
-  const receipt: TransferReceipt = {
-    transactionId: txId,
-    rail: "WIRE",
-    recipientName: params.beneficiaryName.trim(),
-    recipientTarget: targetLabel,
-    amountCents: params.amountCents,
-    feeCents: WIRE_FEE_CENTS,
-    totalDebitedCents: totalDebit,
-    balanceAfterCents: newBalance,
-    memo: cleanMemo || undefined,
-    createdAt: nowIso,
-  };
-
-  const responseData: TransferSuccessResponse = {
-    receipt,
-    snapshot: getActiveSnapshot(),
-  };
-
-  if (isIdempotencyActive(store) && params.idempotencyKey) {
-    store.transferIdempotencyCache[params.idempotencyKey] = responseData;
-  }
-
-  return { ok: true, data: responseData };
+    await setSessionState(sessionId, store);
+    return { ok: true, data: responseData };
+  });
 }
 
-export function getActiveCardCredentials(): CardCredentialsPayload {
-  const store = getStore();
+export async function getActiveCardCredentials(
+  sessionId: string
+): Promise<CardCredentialsPayload> {
+  const store = await readOrSeedState(sessionId);
   const account =
     store.accounts[store.activeAccountId] ?? store.accounts[DEFAULT_ACCOUNT_ID];
   const card = store.cardsByAccountId[account.id];
@@ -654,22 +714,38 @@ export function getActiveCardCredentials(): CardCredentialsPayload {
   };
 }
 
-export function setCardStatus(status: "ACTIVE" | "FROZEN"): AccountSnapshot {
-  const store = getStore();
-  const account =
-    store.accounts[store.activeAccountId] ?? store.accounts[DEFAULT_ACCOUNT_ID];
-  const card = store.cardsByAccountId[account.id];
-  card.status = status;
-  return getActiveSnapshot();
+export async function setCardStatus(
+  sessionId: string,
+  status: "ACTIVE" | "FROZEN"
+): Promise<AccountSnapshot> {
+  return withSessionLock(sessionId, async () => {
+    const store = await readOrSeedState(sessionId);
+    const account =
+      store.accounts[store.activeAccountId] ??
+      store.accounts[DEFAULT_ACCOUNT_ID];
+    const card = store.cardsByAccountId[account.id];
+    card.status = status;
+
+    await setSessionState(sessionId, store);
+    return buildSnapshot(store);
+  });
 }
 
-export function setCardInvoiceLimit(newLimitCents: number): AccountSnapshot {
-  const store = getStore();
-  const account =
-    store.accounts[store.activeAccountId] ?? store.accounts[DEFAULT_ACCOUNT_ID];
-  const card = store.cardsByAccountId[account.id];
-  card.invoiceLimitCents = newLimitCents;
-  return getActiveSnapshot();
+export async function setCardInvoiceLimit(
+  sessionId: string,
+  newLimitCents: number
+): Promise<AccountSnapshot> {
+  return withSessionLock(sessionId, async () => {
+    const store = await readOrSeedState(sessionId);
+    const account =
+      store.accounts[store.activeAccountId] ??
+      store.accounts[DEFAULT_ACCOUNT_ID];
+    const card = store.cardsByAccountId[account.id];
+    card.invoiceLimitCents = newLimitCents;
+
+    await setSessionState(sessionId, store);
+    return buildSnapshot(store);
+  });
 }
 
 export type CardActionDomainResult =
@@ -682,188 +758,204 @@ export type CardActionDomainResult =
       snapshot?: AccountSnapshot;
     };
 
-export function executeCardPurchase(params: {
-  merchantName: string;
-  amountCents: number;
-  idempotencyKey?: string | null;
-}): CardActionDomainResult {
-  const store = getStore();
-
-  if (
-    isIdempotencyActive(store) &&
-    params.idempotencyKey &&
-    store.cardActionIdempotencyCache[params.idempotencyKey]
-  ) {
-    return {
-      ok: true,
-      data: {
-        ...store.cardActionIdempotencyCache[params.idempotencyKey],
-        idempotentReplay: true,
-      },
-    };
+export async function executeCardPurchase(
+  sessionId: string,
+  params: {
+    merchantName: string;
+    amountCents: number;
+    idempotencyKey?: string | null;
   }
+): Promise<CardActionDomainResult> {
+  return withSessionLock(sessionId, async () => {
+    const store = await readOrSeedState(sessionId);
 
-  const account =
-    store.accounts[store.activeAccountId] ?? store.accounts[DEFAULT_ACCOUNT_ID];
-  const card = store.cardsByAccountId[account.id];
-  const entries = store.ledgerByAccountId[account.id] ?? [];
-  const nowIso = new Date().toISOString();
-  const cleanMerchant = params.merchantName.trim();
+    if (
+      isIdempotencyActive(store) &&
+      params.idempotencyKey &&
+      store.cardActionIdempotencyCache[params.idempotencyKey]
+    ) {
+      return {
+        ok: true,
+        data: {
+          ...store.cardActionIdempotencyCache[params.idempotencyKey],
+          idempotentReplay: true,
+        },
+      };
+    }
 
-  if (card.status === "FROZEN") {
-    const declinedEntry: LedgerEntry = {
-      id: `CARD-DEC-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+    const account =
+      store.accounts[store.activeAccountId] ??
+      store.accounts[DEFAULT_ACCOUNT_ID];
+    const card = store.cardsByAccountId[account.id];
+    const entries = store.ledgerByAccountId[account.id] ?? [];
+    const nowIso = new Date().toISOString();
+    const cleanMerchant = params.merchantName.trim();
+
+    if (card.status === "FROZEN") {
+      const declinedEntry: LedgerEntry = {
+        id: `CARD-DEC-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+        accountId: account.id,
+        type: "CARD_PURCHASE",
+        description: `${cleanMerchant} — Declined (Card Frozen)`,
+        amountCents: -params.amountCents,
+        balanceAfterCents: account.balanceCents,
+        recipientName: cleanMerchant,
+        recipientTarget: `Card •••• ${card.last4}`,
+        status: "DECLINED",
+        createdAt: nowIso,
+      };
+      store.ledgerByAccountId[account.id] = [declinedEntry, ...entries];
+      await setSessionState(sessionId, store);
+
+      return {
+        ok: false,
+        status: 422,
+        code: "CARD_FROZEN",
+        message:
+          "Purchase declined because the card is currently frozen. Unfreeze the card to authorize purchases.",
+        snapshot: buildSnapshot(store),
+      };
+    }
+
+    const availableInvoiceCents = Math.max(
+      0,
+      card.invoiceLimitCents - card.currentInvoiceCents
+    );
+
+    if (params.amountCents > availableInvoiceCents) {
+      const declinedEntry: LedgerEntry = {
+        id: `CARD-DEC-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+        accountId: account.id,
+        type: "CARD_PURCHASE",
+        description: `${cleanMerchant} — Declined (Invoice Limit Exceeded)`,
+        amountCents: -params.amountCents,
+        balanceAfterCents: account.balanceCents,
+        recipientName: cleanMerchant,
+        recipientTarget: `Card •••• ${card.last4}`,
+        status: "DECLINED",
+        createdAt: nowIso,
+      };
+      store.ledgerByAccountId[account.id] = [declinedEntry, ...entries];
+      await setSessionState(sessionId, store);
+
+      return {
+        ok: false,
+        status: 422,
+        code: "INVOICE_LIMIT_EXCEEDED",
+        message:
+          "Purchase declined because it exceeds your available card invoice limit.",
+        snapshot: buildSnapshot(store),
+      };
+    }
+
+    card.currentInvoiceCents += params.amountCents;
+
+    const completedEntry: LedgerEntry = {
+      id: `CARD-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
       accountId: account.id,
       type: "CARD_PURCHASE",
-      description: `${cleanMerchant} — Declined (Card Frozen)`,
+      description: `${cleanMerchant} (Card •••• ${card.last4})`,
       amountCents: -params.amountCents,
       balanceAfterCents: account.balanceCents,
       recipientName: cleanMerchant,
       recipientTarget: `Card •••• ${card.last4}`,
-      status: "DECLINED",
+      status: "COMPLETED",
       createdAt: nowIso,
     };
-    store.ledgerByAccountId[account.id] = [declinedEntry, ...entries];
 
-    return {
-      ok: false,
-      status: 422,
-      code: "CARD_FROZEN",
-      message:
-        "Purchase declined because the card is currently frozen. Unfreeze the card to authorize purchases.",
-      snapshot: getActiveSnapshot(),
+    store.ledgerByAccountId[account.id] = [completedEntry, ...entries];
+
+    const responseData: CardActionSuccessResponse = {
+      entry: completedEntry,
+      snapshot: buildSnapshot(store),
     };
-  }
 
-  const availableInvoiceCents = Math.max(
-    0,
-    card.invoiceLimitCents - card.currentInvoiceCents
-  );
+    if (isIdempotencyActive(store) && params.idempotencyKey) {
+      store.cardActionIdempotencyCache[params.idempotencyKey] = responseData;
+    }
 
-  if (params.amountCents > availableInvoiceCents) {
-    const declinedEntry: LedgerEntry = {
-      id: `CARD-DEC-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
-      accountId: account.id,
-      type: "CARD_PURCHASE",
-      description: `${cleanMerchant} — Declined (Invoice Limit Exceeded)`,
-      amountCents: -params.amountCents,
-      balanceAfterCents: account.balanceCents,
-      recipientName: cleanMerchant,
-      recipientTarget: `Card •••• ${card.last4}`,
-      status: "DECLINED",
-      createdAt: nowIso,
-    };
-    store.ledgerByAccountId[account.id] = [declinedEntry, ...entries];
-
-    return {
-      ok: false,
-      status: 422,
-      code: "INVOICE_LIMIT_EXCEEDED",
-      message:
-        "Purchase declined because it exceeds your available card invoice limit.",
-      snapshot: getActiveSnapshot(),
-    };
-  }
-
-  card.currentInvoiceCents += params.amountCents;
-
-  const completedEntry: LedgerEntry = {
-    id: `CARD-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
-    accountId: account.id,
-    type: "CARD_PURCHASE",
-    description: `${cleanMerchant} (Card •••• ${card.last4})`,
-    amountCents: -params.amountCents,
-    balanceAfterCents: account.balanceCents,
-    recipientName: cleanMerchant,
-    recipientTarget: `Card •••• ${card.last4}`,
-    status: "COMPLETED",
-    createdAt: nowIso,
-  };
-
-  store.ledgerByAccountId[account.id] = [completedEntry, ...entries];
-
-  const responseData: CardActionSuccessResponse = {
-    entry: completedEntry,
-    snapshot: getActiveSnapshot(),
-  };
-
-  if (isIdempotencyActive(store) && params.idempotencyKey) {
-    store.cardActionIdempotencyCache[params.idempotencyKey] = responseData;
-  }
-
-  return { ok: true, data: responseData };
+    await setSessionState(sessionId, store);
+    return { ok: true, data: responseData };
+  });
 }
 
-export function payCurrentCardInvoice(params?: {
-  idempotencyKey?: string | null;
-}): CardActionDomainResult {
-  const store = getStore();
+export async function payCurrentCardInvoice(
+  sessionId: string,
+  params?: {
+    idempotencyKey?: string | null;
+  }
+): Promise<CardActionDomainResult> {
+  return withSessionLock(sessionId, async () => {
+    const store = await readOrSeedState(sessionId);
 
-  if (
-    isIdempotencyActive(store) &&
-    params?.idempotencyKey &&
-    store.cardActionIdempotencyCache[params.idempotencyKey]
-  ) {
-    return {
-      ok: true,
-      data: {
-        ...store.cardActionIdempotencyCache[params.idempotencyKey],
-        idempotentReplay: true,
-      },
+    if (
+      isIdempotencyActive(store) &&
+      params?.idempotencyKey &&
+      store.cardActionIdempotencyCache[params.idempotencyKey]
+    ) {
+      return {
+        ok: true,
+        data: {
+          ...store.cardActionIdempotencyCache[params.idempotencyKey],
+          idempotentReplay: true,
+        },
+      };
+    }
+
+    const account =
+      store.accounts[store.activeAccountId] ??
+      store.accounts[DEFAULT_ACCOUNT_ID];
+    const card = store.cardsByAccountId[account.id];
+    const entries = store.ledgerByAccountId[account.id] ?? [];
+
+    if (card.currentInvoiceCents <= 0) {
+      return {
+        ok: false,
+        status: 422,
+        code: "NO_INVOICE_DUE",
+        message: "Current card invoice is already $0.00.",
+      };
+    }
+
+    if (account.balanceCents < card.currentInvoiceCents) {
+      return {
+        ok: false,
+        status: 422,
+        code: "INSUFFICIENT_FUNDS",
+        message:
+          "Insufficient checking balance to pay the current card invoice.",
+      };
+    }
+
+    const paidCents = card.currentInvoiceCents;
+    account.balanceCents -= paidCents;
+    card.currentInvoiceCents = 0;
+
+    const nowIso = new Date().toISOString();
+    const paymentEntry: LedgerEntry = {
+      id: `INV-PAY-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+      accountId: account.id,
+      type: "INVOICE_PAYMENT",
+      description: `Card Invoice Payment (•••• ${card.last4})`,
+      amountCents: -paidCents,
+      balanceAfterCents: account.balanceCents,
+      status: "COMPLETED",
+      createdAt: nowIso,
     };
-  }
 
-  const account =
-    store.accounts[store.activeAccountId] ?? store.accounts[DEFAULT_ACCOUNT_ID];
-  const card = store.cardsByAccountId[account.id];
-  const entries = store.ledgerByAccountId[account.id] ?? [];
+    store.ledgerByAccountId[account.id] = [paymentEntry, ...entries];
 
-  if (card.currentInvoiceCents <= 0) {
-    return {
-      ok: false,
-      status: 422,
-      code: "NO_INVOICE_DUE",
-      message: "Current card invoice is already $0.00.",
+    const responseData: CardActionSuccessResponse = {
+      paidCents,
+      entry: paymentEntry,
+      snapshot: buildSnapshot(store),
     };
-  }
 
-  if (account.balanceCents < card.currentInvoiceCents) {
-    return {
-      ok: false,
-      status: 422,
-      code: "INSUFFICIENT_FUNDS",
-      message:
-        "Insufficient checking balance to pay the current card invoice.",
-    };
-  }
+    if (isIdempotencyActive(store) && params?.idempotencyKey) {
+      store.cardActionIdempotencyCache[params.idempotencyKey] = responseData;
+    }
 
-  const paidCents = card.currentInvoiceCents;
-  account.balanceCents -= paidCents;
-  card.currentInvoiceCents = 0;
-
-  const nowIso = new Date().toISOString();
-  const paymentEntry: LedgerEntry = {
-    id: `INV-PAY-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
-    accountId: account.id,
-    type: "INVOICE_PAYMENT",
-    description: `Card Invoice Payment (•••• ${card.last4})`,
-    amountCents: -paidCents,
-    balanceAfterCents: account.balanceCents,
-    status: "COMPLETED",
-    createdAt: nowIso,
-  };
-
-  store.ledgerByAccountId[account.id] = [paymentEntry, ...entries];
-
-  const responseData: CardActionSuccessResponse = {
-    paidCents,
-    entry: paymentEntry,
-    snapshot: getActiveSnapshot(),
-  };
-
-  if (isIdempotencyActive(store) && params?.idempotencyKey) {
-    store.cardActionIdempotencyCache[params.idempotencyKey] = responseData;
-  }
-
-  return { ok: true, data: responseData };
+    await setSessionState(sessionId, store);
+    return { ok: true, data: responseData };
+  });
 }

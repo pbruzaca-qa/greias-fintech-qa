@@ -6,10 +6,13 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export async function applyChaosMiddleware(options?: {
-  allowServerError?: boolean;
-}): Promise<NextResponse<ApiErrorPayload> | null> {
-  const chaos = getChaosConfig();
+export async function applyChaosMiddleware(
+  sessionId: string,
+  options?: {
+    allowServerError?: boolean;
+  }
+): Promise<NextResponse<ApiErrorPayload> | null> {
+  const chaos = await getChaosConfig(sessionId);
   if (!chaos.enabled) return null;
 
   if (chaos.latencyMs > 0) {
