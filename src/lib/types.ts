@@ -35,6 +35,11 @@ export interface CardCredentialsPayload {
   cvv: string;
 }
 
+export interface CardSecretRecord {
+  fullPan: string;
+  cvv: string;
+}
+
 export type LedgerEntryType =
   | "DEPOSIT"
   | "PIX_OUT"
@@ -119,4 +124,16 @@ export interface ApiErrorPayload {
     chaosInjected?: boolean;
     snapshot?: AccountSnapshot;
   };
+}
+
+export interface GreiasSessionState {
+  activeAccountId: string;
+  accounts: Record<string, DigitalAccount>;
+  cardsByAccountId: Record<string, GreiasCard>;
+  cardSecretsByAccountId: Record<string, CardSecretRecord>;
+  ledgerByAccountId: Record<string, LedgerEntry[]>;
+  idempotencyCache: Record<string, AccountSnapshot>;
+  transferIdempotencyCache: Record<string, TransferSuccessResponse>;
+  cardActionIdempotencyCache: Record<string, CardActionSuccessResponse>;
+  chaos: ChaosConfig;
 }

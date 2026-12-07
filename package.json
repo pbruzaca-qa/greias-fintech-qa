@@ -1,6 +1,6 @@
 {
   "name": "greias-fintech-qa",
-  "version": "0.1.0",
+  "version": "1.1.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -16,6 +16,7 @@
     "test:k6": "node -e \"require('fs').mkdirSync('reports',{recursive:true})\" && k6 run --summary-export=reports/k6-summary.json tests/k6/load.js"
   },
   "dependencies": {
+    "@upstash/redis": "^1.41.1",
     "next": "14.2.18",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
