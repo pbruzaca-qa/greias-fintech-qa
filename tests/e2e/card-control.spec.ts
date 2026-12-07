@@ -10,8 +10,8 @@ function parseCurrencyToCents(formatted: string): number {
 }
 
 test.describe("Smart Card Control — Credentials, Freeze, Limits & Purchases", () => {
-  test.beforeEach(async ({ request }) => {
-    const resetResponse = await request.post("/api/reset");
+  test.beforeEach(async ({ page }) => {
+    const resetResponse = await page.request.post("/api/reset");
     expect(resetResponse.ok()).toBeTruthy();
   });
 
@@ -55,7 +55,6 @@ test.describe("Smart Card Control — Credentials, Freeze, Limits & Purchases", 
     await expect(statusBadge).toHaveText("STATUS: ACTIVE");
 
     await freezeBtn.click();
-
     await expect(statusBadge).toHaveText("STATUS: FROZEN");
     await expect(page.getByTestId("card-frozen-overlay")).toBeVisible();
 
@@ -95,20 +94,20 @@ test.describe("Smart Card Control — Credentials, Freeze, Limits & Purchases", 
     await limitInput.fill("99.99");
     await saveLimitBtn.click();
     await expect(page.getByTestId("error-invoice-limit")).toHaveText(
-      "Invoice limit cannot be lower than $100.00.",
+      "Invoice limit cannot be lower than $100.00."
     );
 
     await limitInput.fill("6000.00");
     await saveLimitBtn.click();
     await expect(page.getByTestId("success-invoice-limit")).toHaveText(
-      "Invoice limit updated to $6,000.00.",
+      "Invoice limit updated to $6,000.00."
     );
     await expect(page.getByTestId("card-invoice-limit")).toHaveText(
-      "$6,000.00",
+      "$6,000.00"
     );
 
     const invoiceBeforePurchaseCents = parseCurrencyToCents(
-      await page.getByTestId("card-current-invoice").innerText(),
+      await page.getByTestId("card-current-invoice").innerText()
     );
 
     await page.getByTestId("preset-purchase-small").click();
@@ -117,32 +116,32 @@ test.describe("Smart Card Control — Credentials, Freeze, Limits & Purchases", 
     const purchaseNotice = page.getByTestId("card-purchase-notice");
     await expect(purchaseNotice).toBeVisible();
     await expect(purchaseNotice).toContainText(
-      "Approved $18.50 at Obsidian Coffee Lab",
+      "Approved $18.50 at Obsidian Coffee Lab"
     );
 
     const invoiceBeforePayCents = parseCurrencyToCents(
-      await page.getByTestId("card-current-invoice").innerText(),
+      await page.getByTestId("card-current-invoice").innerText()
     );
     expect(invoiceBeforePayCents).toBe(invoiceBeforePurchaseCents + 1_850);
 
     const balanceBeforePayCents = parseCurrencyToCents(
-      await page.getByTestId("workspace-balance").innerText(),
+      await page.getByTestId("workspace-balance").innerText()
     );
 
     await page.getByTestId("pay-invoice-btn").click();
 
     await expect(purchaseNotice).toContainText("Invoice paid");
     await expect(purchaseNotice).toContainText(
-      "Available card credit restored.",
+      "Available card credit restored."
     );
     await expect(page.getByTestId("card-current-invoice")).toHaveText("$0.00");
     await expect(page.getByTestId("pay-invoice-btn")).toBeDisabled();
 
     const balanceAfterPayCents = parseCurrencyToCents(
-      await page.getByTestId("workspace-balance").innerText(),
+      await page.getByTestId("workspace-balance").innerText()
     );
     expect(balanceAfterPayCents).toBe(
-      balanceBeforePayCents - invoiceBeforePayCents,
+      balanceBeforePayCents - invoiceBeforePayCents
     );
   });
 });

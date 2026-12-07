@@ -35,7 +35,7 @@ Incremental record of architectural decisions, exploratory bug hunting, and QA a
 - **C1 (Pure Vector Visuals):** Replaced raster backgrounds with pure-SVG Perseus constellations (`ConstellationBackdrop` and `GreiasCardVisual`) following IAU star geometry with subtle broken guide lines.
 - **C2 (`404`, Technical SEO & Open Graph):** Added custom editorial `404` (`src/app/not-found.tsx`), `sitemap.ts`, `robots.ts` (blocking `/api/`), and `opengraph-image.tsx` (`1200×630` PNG using `export const runtime = "edge"` to bypass Next.js `14.2.18` Windows `ImageResponse` font-path failures).
 - **C3 (Vercel Deployment & Verified Baseline):**
-  - Deployed continuously at [`https://greias-fintech-qa.vercel.app`](https://greias-fintech-qa.vercel.app), documenting that `globalThis` memory is ephemeral across serverless cold starts/instances (unlike continuous local `npm run dev` / `npm run start`).
+  - Deployed continuously at [`https://greias-fintech-qa.vercel.app`](https://greias-fintech-qa.vercel.app), documenting that `globalThis` memory was ephemeral across serverless cold starts/instances (unlike continuous local `npm run dev` / `npm run start`).
   - Verified cross-device/locale behavior on desktop and mobile (EN & PT-BR).
   - **Production Baseline (Chrome DevTools & Lighthouse):** Network `19` requests, `281 kB` transferred, `715 kB` resources, Finish `1.51 s`, `DOMContentLoaded` `439 ms`, Load `987 ms`; Lighthouse **Performance `100`**, **Accessibility `95`**, **Best Practices `100`**.
 
@@ -63,6 +63,16 @@ Incremental record of architectural decisions, exploratory bug hunting, and QA a
 
 ### Documentation Alignment & Portfolio Finalization (PR #5)
 - Standardized `README.md`, `QA_PLAYBOOK.md`, `docs/TEST_CATALOG.md`, `docs/STUDY_LOG.md`, and `docs/bugs/*` in technical English matching the live application and all 3 CI quality gates.
+
+### Visitor Session Isolation — Technical HMAC Cookie & Dual-Adapter Persistence (`v1.1.0`)
+- Replaced the shared `globalThis.__greiasStore` singleton with per-visitor isolated sandboxes without adding login/signup flows or a cookie consent banner.
+- Implemented `src/lib/session.ts` + Edge `src/middleware.ts` using a strictly technical, anonymous `greias_session` cookie (`HttpOnly`, `SameSite=Lax`, conditional `Secure` on HTTPS) signed via **Web Crypto API** (`HMAC-SHA256`) so Edge middleware and Node.js `/api/*` Route Handlers share identical verification logic.
+- Built Dual-Adapter persistence in `src/lib/session-store.ts` (`UpstashSessionStorageAdapter` via `@upstash/redis` REST HTTP with 24-hour TTL for Vercel Production/Preview + `InMemorySessionStorageAdapter` with 24-hour TTL, 1,000-session LRU eviction, and per-session `withSessionLock` for zero-config local/CI execution).
+- Updated `src/lib/store.ts`, `src/lib/chaos.ts`, and all 13 `/api/*` routes so accounts, balances, cards, ledger entries, idempotency caches, Chaos Monkey faults, and `POST /api/reset` are scoped strictly per `sessionId`, while cookie-less `GET /api/health` remains stateless/read-only (preventing ghost-session allocation from monitors).
+- Eliminated a first-visit session creation race condition in `src/components/EnvironmentProvider.tsx` by removing the redundant parallel `refreshChaos()` call on initial mount.
+- Discovered that Playwright's isolated `{ request }` fixture maintains a separate cookie jar from `{ page }`; migrated all 7 existing E2E specs to `page.request`, added `tests/e2e/session-isolation.spec.ts` (`GRE-023`, `GRE-024`) expanding the E2E suite to **8 specs / 22 tests**, and registered `"session-isolation.spec.ts": "Session Isolation"` in `.github/workflows/e2e_tests.yml` `AREA_LABELS`.
+- Verified locally after final fixes: `typecheck` & `build` clean, Playwright E2E `22/22`, Newman `46` requests / `67` assertions (`0` failed), `k6` smoke `292/292` checks (`p(95)=68.34ms`), and `k6` load `5897/5897` checks (`p(95)=87.8ms`, `p(99)=126.54ms`, `0%` failed).
+- Added repository All Rights Reserved copyright notice ([`LICENSE`](../LICENSE)), Portuguese translation [`README.pt-BR.md`](../README.pt-BR.md), and a discreet technical session notice in `SiteFooter.tsx`.
 
 ## Optional Future Refinements
 - Investigate the remaining 5 points in Lighthouse Accessibility (`95` → `100`) if desired.
