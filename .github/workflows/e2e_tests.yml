@@ -10,6 +10,9 @@ on:
 jobs:
   e2e-tests:
     runs-on: ubuntu-latest
+    env:
+      # Non-production ephemeral secret strictly for CI next-start verification
+      GREIAS_SESSION_SECRET: ci-ephemeral-session-secret-greias-qa-min-32-chars
 
     steps:
       - name: Checkout repository
@@ -53,7 +56,6 @@ jobs:
           node << 'EOF'
           const fs = require("fs");
           const path = require("path");
-
           const summaryPath = process.env.GITHUB_STEP_SUMMARY;
           const reportPath = "test-results/playwright-results.json";
           if (!summaryPath) process.exit(0);

@@ -4,7 +4,8 @@ export const SESSION_COOKIE_NAME = "greias_session";
 export const SESSION_INTERNAL_TOKEN_HEADER = "x-greias-session-token";
 export const SESSION_TTL_SECONDS = 60 * 60 * 24; // 24 hours
 
-const DEFAULT_SANDBOX_SECRET = "greias-qa-sandbox-local-session-secret-v1";
+const DEV_TEST_SANDBOX_SECRET = "greias-qa-sandbox-local-session-secret-v1";
+const MIN_PRODUCTION_SECRET_LENGTH = 32;
 const UUID_V4_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -13,8 +14,42 @@ const textEncoder = new TextEncoder();
 let cachedSecretValue: string | null = null;
 let cachedCryptoKeyPromise: Promise<CryptoKey> | null = null;
 
-function getSessionSecret(): string {
-  return process.env.GREIAS_SESSION_SECRET?.trim() || DEFAULT_SANDBOX_SECRET;
+export class SessionConfigurationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SessionConfigurationError";
+  }
+}
+
+export function getSessionSecret(): string {
+  const configured = process.env.GREIAS_SESSION_SECRET?.trim();
+  const isProduction = process.env.NODE_ENV === "production";
+
+  if (isProduction) {
+    if (!configured) {
+      throw new SessionConfigurationError(
+        "GREIAS_SESSION_SECRET is required when NODE_ENV=production."
+      );
+    }
+    if (configured.length < MIN_PRODUCTION_SECRET_LENGTH) {
+      throw new SessionConfigurationError(
+        `GREIAS_SESSION_SECRET must be at least ${MIN_PRODUCTION_SECRET_LENGTH} characters in production.`
+      );
+    }
+    if (configured === DEV_TEST_SANDBOX_SECRET) {
+      throw new SessionConfigurationError(
+        "GREIAS_SESSION_SECRET cannot use the local development fallback value in production."
+      );
+    }
+    return configured;
+  }
+
+  // Deterministic fallback is strictly restricted to local development and test modes
+  return configured || DEV_TEST_SANDBOX_SECRET;
+}
+
+export function assertSessionSecretConfigured(): void {
+  void getSessionSecret();
 }
 
 async function getHmacKey(): Promise<CryptoKey> {
@@ -147,6 +182,8 @@ export interface ResolvedSession {
 export async function resolveSession(
   request: Request
 ): Promise<ResolvedSession> {
+  assertSessionSecretConfigured();
+
   const cookieToken = parseCookieValue(
     request.headers.get("cookie"),
     SESSION_COOKIE_NAME
@@ -182,6 +219,8 @@ export async function resolveSession(
 export async function resolveExistingSessionId(
   request: Request
 ): Promise<string | null> {
+  assertSessionSecretConfigured();
+
   const cookieToken = parseCookieValue(
     request.headers.get("cookie"),
     SESSION_COOKIE_NAME

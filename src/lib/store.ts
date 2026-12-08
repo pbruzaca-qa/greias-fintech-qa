@@ -334,7 +334,7 @@ export async function createDigitalAccount(
     initialDepositCents: number;
     idempotencyKey?: string | null;
   }
-): Promise<AccountSnapshot> {
+): Promise<{ snapshot: AccountSnapshot; idempotentReplay: boolean }> {
   return withSessionLock(sessionId, async () => {
     const store = await readOrSeedState(sessionId);
 
@@ -343,7 +343,10 @@ export async function createDigitalAccount(
       params.idempotencyKey &&
       store.idempotencyCache[params.idempotencyKey]
     ) {
-      return store.idempotencyCache[params.idempotencyKey];
+      return {
+        snapshot: store.idempotencyCache[params.idempotencyKey],
+        idempotentReplay: true,
+      };
     }
 
     const accountCount = Object.keys(store.accounts).length;
@@ -409,7 +412,7 @@ export async function createDigitalAccount(
     }
 
     await setSessionState(sessionId, store);
-    return snapshot;
+    return { snapshot, idempotentReplay: false };
   });
 }
 

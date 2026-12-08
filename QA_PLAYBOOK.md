@@ -4,7 +4,7 @@
 
 **Production URL:** [`https://greias-fintech-qa.vercel.app`](https://greias-fintech-qa.vercel.app)
 
-> **Environment & Isolation Note (Local vs. Vercel):** Each visitor receives an isolated sandbox tied to the strictly technical, anonymous `greias_session` `HttpOnly` cookie (HMAC-SHA256 via Web Crypto API). Persistence uses a Dual-Adapter (`src/lib/session-store.ts`): **Upstash Redis** (24-hour TTL) across Vercel serverless instances when configured, and an automatic **in-memory LRU/TTL store** (24-hour TTL, 1,000-session cap) locally (`npm run dev` / `npm run start`, or `npm.cmd` on Windows PowerShell) and in CI.
+> **Environment & Isolation Note (Local vs. Vercel):** Each visitor receives an isolated sandbox tied to the strictly technical, anonymous `greias_session` `HttpOnly` cookie (HMAC-SHA256 via Web Crypto API). In `NODE_ENV=production` (`npm run start` / Vercel), `GREIAS_SESSION_SECRET` (minimum 32 characters) is strictly required and fails closed (`HTTP 500 SESSION_CONFIGURATION_ERROR`) if absent; deterministic fallback is restricted to `development` and `test` (`npm run dev`). Persistence uses a Dual-Adapter (`src/lib/session-store.ts`): **Upstash Redis** (24-hour TTL) with a **distributed Redis lock** (`SET ... NX PX` + atomic Lua release) across Vercel serverless instances (surfacing `HTTP 503` on Redis outage or lock timeout), and an automatic **in-memory LRU/TTL store** (24-hour TTL, 1,000-session cap) locally and in CI.
 
 ---
 
@@ -32,9 +32,9 @@
 
 ## 3. REST API Surface (13 Endpoints)
 
-- `GET /api/health` — Service health & Chaos status (stateless/read-only when called without a session cookie so health checks never allocate ghost sessions)
+- `GET /api/health` — Service health & Chaos status (stateless/read-only when called without a session cookie so health checks never allocate ghost sessions; still validates production secret configuration)
 - `GET /api/account` — Active account, masked card summary, limits, recent entries
-- `POST /api/accounts` — Create fictional account (`201`, `422`, `400`)
+- `POST /api/accounts` — Create fictional account (`201`, `200` idempotent replay, `422`, `400`)
 - `POST /api/transfers/pix` — Execute Pix transfer (`201`, `200` idempotent replay, `422`, `400`)
 - `POST /api/transfers/wire` — Execute Wire transfer with `$2.50` fee (`201`, `200` idempotent replay, `422`, `400`)
 - `POST /api/card/credentials` — Reveal fictional PAN & CVV (`200`)
@@ -79,6 +79,7 @@ Accessible across all routes (`/`, `/open-account`, `/workspace`, and `404`):
 15. **Study Hub & Postman Collection Workflow**: Download the `.json` collection from `02 BUSINESS RULES`, import into Postman, exercise the 13 routes, and verify `03 STUDY TRACKS` progress persists in `localStorage` across reloads.
 16. **SEO, Open Graph & Performance Baseline**: Verify `/sitemap.xml`, `/robots.txt` (disallowing `/api/`), `/opengraph-image` (`1200×630` PNG), and compare Network/Lighthouse runs against the production baseline (`19` requests, `281 kB` transferred, Performance `100`, Accessibility `95`, Best Practices `100`).
 17. **Multi-Visitor Session Isolation**: Open two separate browser contexts (e.g., regular window + incognito window). In Visitor A, open a custom account, send a Pix transfer, and toggle `Force HTTP 500 Outage` or `Reset environment`; in Visitor B, verify that the account holder, balance, `Live Statement`, and healthy Chaos state remain completely unaffected. Also confirm `GET /api/health` without cookies returns the `Perseu B.` baseline.
+18. **Same-Session Concurrency & Production Secret Enforcement**: Fire two parallel Pix transfers and two parallel Pix requests with a shared `Idempotency-Key` within the same session (`GRE-025`), verifying zero lost updates and single debit; confirm `next start` (`NODE_ENV=production`) without `GREIAS_SESSION_SECRET` fails closed with `HTTP 500 SESSION_CONFIGURATION_ERROR`.
 
 ---
 
@@ -87,5 +88,5 @@ Accessible across all routes (`/`, `/open-account`, `/workspace`, and `404`):
 | Layer | Location | Execution Command | CI Workflow |
 | --- | --- | --- | --- |
 | **API Contracts (Newman)** | `tests/postman/` | `npx --yes newman@6 run tests/postman/greias-api.postman_collection.json -e tests/postman/greias-local.postman_environment.json` | `.github/workflows/api_tests.yml` |
-| **E2E Browser (Playwright)** | `tests/e2e/` (`8` specs, `22` tests) | `npm run test:e2e` | `.github/workflows/e2e_tests.yml` |
+| **E2E Browser (Playwright)** | `tests/e2e/` (`8` specs, `23` tests) | `npm run test:e2e` | `.github/workflows/e2e_tests.yml` |
 | **Performance / Load (k6)** | `tests/k6/` (`smoke.js`, `load.js`) | `npm run test:k6:smoke` / `npm run test:k6` | `.github/workflows/k6_tests.yml` |
