@@ -2,12 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   SESSION_COOKIE_NAME,
   SESSION_INTERNAL_TOKEN_HEADER,
+  assertSessionSecretConfigured,
   getSessionCookieOptions,
   signSessionId,
   verifySessionToken,
 } from "@/lib/session";
 
 export async function middleware(request: NextRequest) {
+  assertSessionSecretConfigured();
+
   const requestHeaders = new Headers(request.headers);
   // Strip any client-supplied internal header to prevent spoofing
   requestHeaders.delete(SESSION_INTERNAL_TOKEN_HEADER);
