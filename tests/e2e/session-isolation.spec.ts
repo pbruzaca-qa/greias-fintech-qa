@@ -143,4 +143,82 @@ test.describe("Session Isolation — Independent Visitor Sandboxes", () => {
       await contextB.close();
     }
   });
+
+  test("serializes concurrent transfers and identical Idempotency-Key within the same session (GRE-025)", async ({
+    page,
+  }) => {
+    const resetRes = await page.request.post("/api/reset", {
+      data: { resetChaos: true },
+    });
+    expect(resetRes.ok()).toBeTruthy();
+
+    // 1) Two concurrent transfers on the same session must not lose either update
+    const [tx1, tx2] = await Promise.all([
+      page.request.post("/api/transfers/pix", {
+        headers: { "Idempotency-Key": "e2e_conc_tx_1" },
+        data: {
+          keyType: "EMAIL",
+          pixKey: "kinetic@sandbox.greias.test",
+          recipientName: "Kinetic Sandbox Merchant",
+          amountInput: "200.00",
+          memo: "Concurrent Transfer 1",
+        },
+      }),
+      page.request.post("/api/transfers/pix", {
+        headers: { "Idempotency-Key": "e2e_conc_tx_2" },
+        data: {
+          keyType: "EMAIL",
+          pixKey: "kinetic@sandbox.greias.test",
+          recipientName: "Kinetic Sandbox Merchant",
+          amountInput: "300.00",
+          memo: "Concurrent Transfer 2",
+        },
+      }),
+    ]);
+
+    expect(tx1.status()).toBe(201);
+    expect(tx2.status()).toBe(201);
+
+    // 2) Two concurrent requests sharing the same Idempotency-Key must debit only once
+    const [idemA, idemB] = await Promise.all([
+      page.request.post("/api/transfers/pix", {
+        headers: { "Idempotency-Key": "e2e_conc_idem_shared" },
+        data: {
+          keyType: "EMAIL",
+          pixKey: "kinetic@sandbox.greias.test",
+          recipientName: "Kinetic Sandbox Merchant",
+          amountInput: "150.00",
+          memo: "Concurrent Idempotent Transfer",
+        },
+      }),
+      page.request.post("/api/transfers/pix", {
+        headers: { "Idempotency-Key": "e2e_conc_idem_shared" },
+        data: {
+          keyType: "EMAIL",
+          pixKey: "kinetic@sandbox.greias.test",
+          recipientName: "Kinetic Sandbox Merchant",
+          amountInput: "150.00",
+          memo: "Concurrent Idempotent Transfer",
+        },
+      }),
+    ]);
+
+    const statuses = [idemA.status(), idemB.status()].sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 201]);
+
+    const accountRes = await page.request.get("/api/account");
+    expect(accountRes.ok()).toBeTruthy();
+    const accountJson = (await accountRes.json()) as {
+      account: { balanceCents: number };
+    };
+    // Initial $12,500.00 - $200.00 - $300.00 - $150.00 (once) = $11,850.00 (1185000 cents)
+    expect(accountJson.account.balanceCents).toBe(1_185_000);
+
+    const stmtRes = await page.request.get(
+      "/api/statement?q=Concurrent%20Idempotent%20Transfer"
+    );
+    expect(stmtRes.ok()).toBeTruthy();
+    const stmtJson = (await stmtRes.json()) as { entries: unknown[] };
+    expect(stmtJson.entries).toHaveLength(1);
+  });
 });

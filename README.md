@@ -12,7 +12,7 @@ A full-stack simulated digital bank built with **Next.js 14 (App Router)**, **Re
 
 **Live Environment (Vercel):** [`https://greias-fintech-qa.vercel.app`](https://greias-fintech-qa.vercel.app)
 
-> **Runtime & Session Isolation Architecture:** Each visitor operates in an **isolated sandbox** keyed by a strictly technical, anonymous `HttpOnly` cookie (`greias_session`, `SameSite=Lax`, `Secure` on HTTPS, signed with HMAC-SHA256 via Web Crypto API across Edge `src/middleware.ts` and Node.js `/api/*` — no cookie consent banner or personal data collection required). Persistence uses a **Dual-Adapter** layer (`src/lib/session-store.ts`): **Upstash Redis** (`@upstash/redis`, 24-hour TTL) in Vercel Production/Preview when Redis environment variables are configured, with automatic fallback to an **in-memory LRU/TTL store** (24-hour TTL, 1,000-session cap) for local development and CI pipelines. All financial math runs strictly in integer cents.
+> **Runtime & Session Isolation Architecture:** Each visitor operates in an **isolated sandbox** keyed by a strictly technical, anonymous `HttpOnly` cookie (`greias_session`, `SameSite=Lax`, `Secure` on HTTPS, signed with HMAC-SHA256 via Web Crypto API across Edge `src/middleware.ts` and Node.js `/api/*` — no cookie consent banner or personal data collection required). In `NODE_ENV=production`, `GREIAS_SESSION_SECRET` (minimum 32 characters) is **strictly required** and fails closed if missing; the deterministic local secret is restricted to `development` and `test`. Persistence uses a **Dual-Adapter** layer (`src/lib/session-store.ts`): **Upstash Redis** (`@upstash/redis`, 24-hour TTL) with a **distributed Redis lock** (`SET ... NX PX` + atomic Lua compare-and-delete release) across Vercel serverless instances, returning structured `HTTP 503` responses if Redis is unavailable or contended, and automatic fallback to an **in-memory LRU/TTL store** (24-hour TTL, 1,000-session cap) for local development and CI pipelines. All financial math runs strictly in integer cents.
 
 ---
 
@@ -47,7 +47,7 @@ All pull requests targeting `main` are protected by **Branch Protection Rules** 
 | Suite | Tooling | Scope & Coverage | Workflow & Artifact |
 | --- | --- | --- | --- |
 | **API Contract & Chaos** | Newman (`newman@6`) + Postman | All 13 REST endpoints (`tests/postman/greias-api.postman_collection.json`), integer-cents validation, Pix/Wire idempotent replays, PAN/CVV masking, limits, Chaos Monkey (`500`, `504`, `429` with `Retry-After: 5`), and `BUG-GRE-002` regression | [`.github/workflows/api_tests.yml`](./.github/workflows/api_tests.yml) (`newman-api-reports`) |
-| **Browser E2E & Accessibility** | Playwright (`@playwright/test`, Chromium) | **8 spec files / 22 tests** (`tests/e2e/`, `workers: 1`): Landing & Reset, Onboarding/KYC, Pix & Wire Transfers, Card Control & `BUG-GRE-003`, Live Statement Filters/Inspector/Exports, Study Hub `Esc`/focus, Chaos Monkey (`BUG-GRE-002`, `422` bypass, `Stale Balance`), and multi-visitor **Session Isolation** (`session-isolation.spec.ts`) | [`.github/workflows/e2e_tests.yml`](./.github/workflows/e2e_tests.yml) (`playwright-e2e-reports`) |
+| **Browser E2E & Accessibility** | Playwright (`@playwright/test`, Chromium) | **8 spec files / 23 tests** (`tests/e2e/`, `workers: 1`): Landing & Reset, Onboarding/KYC, Pix & Wire Transfers, Card Control & `BUG-GRE-003`, Live Statement Filters/Inspector/Exports, Study Hub `Esc`/focus, Chaos Monkey (`BUG-GRE-002`, `422` bypass, `Stale Balance`), and multi-visitor **Session Isolation & Same-Session Concurrency** (`session-isolation.spec.ts`) | [`.github/workflows/e2e_tests.yml`](./.github/workflows/e2e_tests.yml) (`playwright-e2e-reports`) |
 | **Performance & Load** | Grafana k6 | `tests/k6/smoke.js` (2-VU sanity) and `tests/k6/load.js` (3 concurrent/sequential scenarios: 10-VU `read_heavy_baseline`, 5-VU `pix_write_concurrency` with `$0.01` writes + `Idempotency-Key` `200` replay verification, and 20-VU `post_write_burst` stressing `O(n)` ledger scans), enforcing `0%` HTTP error rate and `p95`/`p99` SLA thresholds | [`.github/workflows/k6_tests.yml`](./.github/workflows/k6_tests.yml) (`k6-performance-reports`) |
 
 ---
@@ -64,12 +64,11 @@ All pull requests targeting `main` are protected by **Branch Protection Rules** 
 
 > On Windows PowerShell, use `npm.cmd` and `npx.cmd` (e.g., `npm.cmd run typecheck`, `npm.cmd run test:e2e`).
 
-### Environment Variables (Optional)
-
-Local development and CI require **zero external configuration** (the Dual-Adapter automatically uses the in-memory LRU/TTL store and a deterministic sandbox signing secret). For production/preview deployments on Vercel with Upstash Redis persistence, configure:
-
-- `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` *(or `KV_REST_API_URL` and `KV_REST_API_TOKEN`)*
-- `GREIAS_SESSION_SECRET` *(recommended HMAC signing secret in production)*
+### Environment Variables
+- **Development (`npm run dev`)**: Zero external configuration required (uses the in-memory LRU/TTL store and a dev-only deterministic signing secret).
+- **Production Server (`npm run start` / Vercel)**:
+  - `GREIAS_SESSION_SECRET` — **Required** when `NODE_ENV=production` (minimum 32 characters; fails closed with `HTTP 500 SESSION_CONFIGURATION_ERROR` if missing). For local `npm run start` verification (Newman / k6), set it in `.env.local` (git-ignored) or in your shell session.
+  - `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` *(or `KV_REST_API_URL` and `KV_REST_API_TOKEN`)* — Optional locally (defaults to in-memory LRU/TTL); configured on Vercel Production/Preview for shared persistence and distributed locking across serverless instances.
 
 ### 1. Build & Start Application
 
@@ -77,8 +76,8 @@ Local development and CI require **zero external configuration** (the Dual-Adapt
 npm install
 npm run typecheck
 npm run build
-npm run dev # Development mode on http://localhost:3000
-# or
+npm run dev # Development mode on http://localhost:3000 (zero-config)
+# or (with GREIAS_SESSION_SECRET set in .env.local or shell):
 npm run start # Production server on http://localhost:3000 (recommended for K6 / Newman)
 ```
 
@@ -116,7 +115,7 @@ npm run test:k6 # Full 3-scenario load suite + reports/k6-summary.json
 ## QA Documentation & Artifacts
 
 - [`QA_PLAYBOOK.md`](./QA_PLAYBOOK.md) — Seed credentials, REST API surface, Study Hub / Postman workflow, curated scenarios, and automated suites overview (EN)
-- [`docs/TEST_CATALOG.md`](./docs/TEST_CATALOG.md) — Formal traceable test case catalog (`GRE-001` to `GRE-024`) covering core banking, Chaos Monkey, bug regressions, platform UX/SEO checks, and visitor session isolation (EN)
+- [`docs/TEST_CATALOG.md`](./docs/TEST_CATALOG.md) — Formal traceable test case catalog (`GRE-001` to `GRE-025`) covering core banking, Chaos Monkey, bug regressions, platform UX/SEO checks, visitor session isolation, and same-session concurrency (EN)
 - [`docs/bugs/bugs-log.md`](./docs/bugs/bugs-log.md) — Triage log separating real defects (`BUG-GRE-001` to `BUG-GRE-003`) from controlled Chaos Monkey fault injections (EN)
 - [`docs/STUDY_LOG.md`](./docs/STUDY_LOG.md) — Incremental engineering and QA study journal with verified milestones and architectural trade-offs (EN)
 - [`LICENSE`](./LICENSE) — All Rights Reserved (Portfolio Showcase & Technical Evaluation Only)

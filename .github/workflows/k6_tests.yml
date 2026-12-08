@@ -10,6 +10,9 @@ on:
 jobs:
   k6-tests:
     runs-on: ubuntu-latest
+    env:
+      # Non-production ephemeral secret strictly for CI next-start verification
+      GREIAS_SESSION_SECRET: ci-ephemeral-session-secret-greias-qa-min-32-chars
 
     steps:
       - name: Checkout repository
@@ -77,7 +80,6 @@ jobs:
         run: |
           node << 'EOF'
           const fs = require("fs");
-
           const summaryPath = process.env.GITHUB_STEP_SUMMARY;
           const reportPath = "reports/k6-summary.json";
           if (!summaryPath) process.exit(0);
@@ -121,8 +123,8 @@ jobs:
             process.env.STEP_K6_SETUP !== "success"
               ? "`SKIP`"
               : healthReady
-                ? "`PASS`"
-                : "`FAIL`";
+              ? "`PASS`"
+              : "`FAIL`";
 
           const runUrl =
             process.env.GITHUB_SERVER_URL &&
@@ -142,7 +144,7 @@ jobs:
 
           if (!fs.existsSync(reportPath)) {
             const fallbackLines = [
-              "## Performance CI (K6) — Execution Summary · 🔴 `FAIL`",
+              "## Performance CI (K6) — Execution Summary · `FAIL`",
               "",
               "> K6 summary report (`reports/k6-summary.json`) was not generated. Review the failed stage below.",
               "",
@@ -213,7 +215,7 @@ jobs:
             thresholdFailures.length === 0 &&
             checksFailed === 0 &&
             process.env.STEP_K6_RUN === "success";
-          const headerBadge = isCleanPass ? "🟢 `PASSED`" : "🔴 `FAILED`";
+          const headerBadge = isCleanPass ? "`PASSED`" : "`FAILED`";
           const bar = buildBar(checksPassed, checksFailed);
 
           const endpointRowsConfig = [
@@ -252,8 +254,8 @@ jobs:
               tValues.length === 0
                 ? "`N/A`"
                 : tValues.some((v) => v === true)
-                  ? "`FAIL`"
-                  : "`PASS`";
+                ? "`FAIL`"
+                : "`PASS`";
             lines.push(
               `| ${escapeCell(row.label)} | ${formatMs(m.avg)} | ${formatMs(m.med)} | ${formatMs(m["p(95)"])} | ${formatMs(m["p(99)"])} | ${formatMs(m.max)} | ${tStatus} |`
             );

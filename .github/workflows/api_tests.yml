@@ -10,6 +10,9 @@ on:
 jobs:
   api-tests:
     runs-on: ubuntu-latest
+    env:
+      # Non-production ephemeral secret strictly for CI next-start verification
+      GREIAS_SESSION_SECRET: ci-ephemeral-session-secret-greias-qa-min-32-chars
 
     steps:
       - name: Checkout repository
@@ -69,7 +72,6 @@ jobs:
         run: |
           node << 'EOF'
           const fs = require("fs");
-
           const summaryPath = process.env.GITHUB_STEP_SUMMARY;
           const reportPath = "reports/newman-results.json";
           if (!summaryPath) process.exit(0);
@@ -106,8 +108,8 @@ jobs:
             process.env.STEP_BUILD !== "success"
               ? "`SKIP`"
               : healthReady
-                ? "`PASS`"
-                : "`FAIL`";
+              ? "`PASS`"
+              : "`FAIL`";
 
           const runUrl =
             process.env.GITHUB_SERVER_URL &&
@@ -126,7 +128,7 @@ jobs:
 
           if (!fs.existsSync(reportPath)) {
             const fallbackLines = [
-              "## API CI — Execution Summary · 🔴 `FAIL`",
+              "## API CI — Execution Summary · `FAIL`",
               "",
               "> Newman report (`reports/newman-results.json`) was not generated. Review the failed stage below.",
               "",
@@ -167,7 +169,7 @@ jobs:
             failures.length === 0 &&
             reqFailed === 0 &&
             process.env.STEP_NEWMAN === "success";
-          const headerBadge = pipelineHealthy ? "🟢 `PASSED`" : "🔴 `FAILED`";
+          const headerBadge = pipelineHealthy ? "`PASSED`" : "`FAILED`";
           const bar = buildBar(assertPassed, assertFailed);
 
           const itemFolderMap = new Map();
@@ -282,3 +284,4 @@ jobs:
         with:
           name: newman-api-reports
           path: reports/
+          retention-days: 14
