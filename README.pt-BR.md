@@ -12,7 +12,7 @@ Banco digital simulado *full-stack* construído com **Next.js 14 (App Router)**,
 
 **Ambiente em Produção (Vercel):** [`https://greias-fintech-qa.vercel.app`](https://greias-fintech-qa.vercel.app)
 
-> **Arquitetura de Runtime e Isolamento por Visitante:** Cada visitante opera em um **sandbox isolado** identificado por um cookie estritamente técnico e anônimo (`greias_session`, `HttpOnly`, `SameSite=Lax`, `Secure` em HTTPS, assinado com HMAC-SHA256 via Web Crypto API entre o Edge `src/middleware.ts` e as rotas Node.js `/api/*` — sem necessidade de banner de cookies nem coleta de dados pessoais). A persistência usa uma camada **Dual-Adapter** (`src/lib/session-store.ts`): **Upstash Redis** (`@upstash/redis`, TTL de 24 horas) em Produção/Preview na Vercel quando as variáveis de ambiente do Redis estiverem configuradas, com *fallback* automático para um **repositório em memória com TTL + LRU** (TTL de 24 horas, limite de 1.000 sessões) para execução local e esteiras de CI. Toda a aritmética financeira é executada exclusivamente em centavos inteiros.
+> **Arquitetura de Runtime e Isolamento por Visitante:** Cada visitante opera em um **sandbox isolado** identificado por um cookie estritamente técnico e anônimo (`greias_session`, `HttpOnly`, `SameSite=Lax`, `Secure` em HTTPS, assinado com HMAC-SHA256 via Web Crypto API entre o Edge `src/middleware.ts` e as rotas Node.js `/api/*` — sem necessidade de banner de cookies nem coleta de dados pessoais). Em `NODE_ENV=production`, a variável `GREIAS_SESSION_SECRET` (mínimo de 32 caracteres) é **estritamente obrigatória** e falha de forma fechada se estiver ausente; o segredo determinístico local fica restrito a `development` e `test`. A persistência usa uma camada **Dual-Adapter** (`src/lib/session-store.ts`): **Upstash Redis** (`@upstash/redis`, TTL de 24 horas) com **lock distribuído no Redis** (`SET ... NX PX` + liberação atômica em Lua comparando o token) entre instâncias serverless na Vercel, retornando respostas `HTTP 503` estruturadas se o Redis estiver indisponível ou em contenção, e *fallback* automático para um **repositório em memória com TTL + LRU** (TTL de 24 horas, limite de 1.000 sessões) para desenvolvimento local e esteiras de CI. Toda a aritmética financeira é executada exclusivamente em centavos inteiros.
 
 ---
 
@@ -47,7 +47,7 @@ Todo Pull Request direcionado à `main` é protegido por **Branch Protection Rul
 | Suíte | Ferramenta | Escopo e Cobertura | Workflow & Artefato |
 | --- | --- | --- | --- |
 | **Contratos de API & Chaos** | Newman (`newman@6`) + Postman | Todos os 13 endpoints REST (`tests/postman/greias-api.postman_collection.json`), validação em centavos inteiros, replays idempotentes Pix/Wire, mascaramento PAN/CVV, limites, Chaos Monkey (`500`, `504`, `429` com `Retry-After: 5`) e regressão `BUG-GRE-002` | [`.github/workflows/api_tests.yml`](./.github/workflows/api_tests.yml) (`newman-api-reports`) |
-| **E2E em Navegador & Acessibilidade** | Playwright (`@playwright/test`, Chromium) | **8 arquivos spec / 22 testes** (`tests/e2e/`, `workers: 1`): Landing & Reset, Onboarding/KYC, Transferências Pix & Wire, Controle de Cartão & `BUG-GRE-003`, Filtros/Inspetor/Exportações do Extrato, `Esc`/foco no Study Hub, Chaos Monkey (`BUG-GRE-002`, bypass `422`, `Stale Balance`) e **Isolamento de Sessão** entre visitantes (`session-isolation.spec.ts`) | [`.github/workflows/e2e_tests.yml`](./.github/workflows/e2e_tests.yml) (`playwright-e2e-reports`) |
+| **E2E em Navegador & Acessibilidade** | Playwright (`@playwright/test`, Chromium) | **8 arquivos spec / 23 testes** (`tests/e2e/`, `workers: 1`): Landing & Reset, Onboarding/KYC, Transferências Pix & Wire, Controle de Cartão & `BUG-GRE-003`, Filtros/Inspetor/Exportações do Extrato, `Esc`/foco no Study Hub, Chaos Monkey (`BUG-GRE-002`, bypass `422`, `Stale Balance`), e **Isolamento de Sessão & Concorrência na Mesma Sessão** (`session-isolation.spec.ts`) | [`.github/workflows/e2e_tests.yml`](./.github/workflows/e2e_tests.yml) (`playwright-e2e-reports`) |
 | **Performance & Carga** | Grafana k6 | `tests/k6/smoke.js` (sanidade com 2 VUs) e `tests/k6/load.js` (3 cenários concorrentes/sequenciais: `read_heavy_baseline` 10 VUs, `pix_write_concurrency` 5 VUs com escritas de `$0.01` + validação de replay `200` via `Idempotency-Key`, e `post_write_burst` 20 VUs estressando varreduras `O(n)` no extrato), exigindo `0%` de erros HTTP e SLAs `p95`/`p99` | [`.github/workflows/k6_tests.yml`](./.github/workflows/k6_tests.yml) (`k6-performance-reports`) |
 
 ---
@@ -64,12 +64,11 @@ Todo Pull Request direcionado à `main` é protegido por **Branch Protection Rul
 
 > No Windows PowerShell, utilize `npm.cmd` e `npx.cmd` (ex.: `npm.cmd run typecheck`, `npm.cmd run test:e2e`).
 
-### Variáveis de Ambiente (Opcional)
-
-O ambiente local e o CI exigem **zero configuração externa** (o Dual-Adapter usa automaticamente o repositório em memória LRU/TTL e um segredo determinístico de sandbox). Para deploys na Vercel com persistência compartilhada via Upstash Redis, configure:
-
-- `UPSTASH_REDIS_REST_URL` e `UPSTASH_REDIS_REST_TOKEN` *(ou `KV_REST_API_URL` e `KV_REST_API_TOKEN`)*
-- `GREIAS_SESSION_SECRET` *(segredo HMAC recomendado para assinatura do cookie em produção)*
+### Variáveis de Ambiente
+- **Desenvolvimento (`npm run dev`)**: Zero configuração externa necessária (usa o repositório em memória LRU/TTL e um segredo determinístico restrito a `dev`/`test`).
+- **Servidor de Produção (`npm run start` / Vercel)**:
+  - `GREIAS_SESSION_SECRET` — **Obrigatória** quando `NODE_ENV=production` (mínimo de 32 caracteres; falha fechado com `HTTP 500 SESSION_CONFIGURATION_ERROR` se ausente). Para rodar `npm run start` localmente (Newman / k6), defina em `.env.local` (ignorado pelo Git) ou na sessão do terminal.
+  - `UPSTASH_REDIS_REST_URL` e `UPSTASH_REDIS_REST_TOKEN` *(ou `KV_REST_API_URL` e `KV_REST_API_TOKEN`)* — Opcional localmente (*fallback* em memória LRU/TTL); configurado na Vercel (Production/Preview) para persistência compartilhada e lock distribuído entre instâncias serverless.
 
 ### 1. Build & Inicialização da Aplicação
 
@@ -77,8 +76,8 @@ O ambiente local e o CI exigem **zero configuração externa** (o Dual-Adapter u
 npm install
 npm run typecheck
 npm run build
-npm run dev # Modo desenvolvimento em http://localhost:3000
-# or
+npm run dev # Modo desenvolvimento em http://localhost:3000 (zero-config)
+# ou (com GREIAS_SESSION_SECRET definido em .env.local ou no terminal):
 npm run start # Servidor de produção em http://localhost:3000 (recomendado para K6 / Newman)
 ```
 
@@ -118,7 +117,7 @@ npm run test:k6 # Suíte completa de 3 cenários + reports/k6-summary.json
 > A documentação técnica oficial do repositório é mantida em inglês.
 
 - [`QA_PLAYBOOK.md`](./QA_PLAYBOOK.md) — Credenciais seed, superfície REST, fluxo Study Hub / Postman, cenários guiados e visão das suítes automatizadas (EN)
-- [`docs/TEST_CATALOG.md`](./docs/TEST_CATALOG.md) — Catálogo formal rastreável de casos de teste (`GRE-001` a `GRE-024`) cobrindo core bancário, Chaos Monkey, regressões de bugs, UX/SEO e isolamento por sessão (EN)
+- [`docs/TEST_CATALOG.md`](./docs/TEST_CATALOG.md) — Catálogo formal rastreável de casos de teste (`GRE-001` a `GRE-025`) cobrindo core bancário, Chaos Monkey, regressões de bugs, UX/SEO, isolamento por sessão e concorrência na mesma sessão (EN)
 - [`docs/bugs/bugs-log.md`](./docs/bugs/bugs-log.md) — Log de triagem separando defeitos reais (`BUG-GRE-001` a `BUG-GRE-003`) de falhas simuladas pelo Chaos Monkey (EN)
 - [`docs/STUDY_LOG.md`](./docs/STUDY_LOG.md) — Diário incremental de decisões arquiteturais, marcos de QA e trade-offs verificados (EN)
 - [`LICENSE`](./LICENSE) — Todos os Direitos Reservados (Exposição de Portfólio)
